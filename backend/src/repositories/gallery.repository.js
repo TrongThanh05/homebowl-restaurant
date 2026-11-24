@@ -2,18 +2,73 @@
 
 import { getPool, sql } from '../config/database.js';
 
-export async function listVisible(lang = 'vi') {
+export async function listVisible(lang = 'vi', showInFooter = null, category = null) {
+  const pool = await getPool();
+  const req = pool.request().input('lang', sql.VarChar(5), lang);
+  let query = `
+      SELECT g.id,
+             COALESCE(NULLIF(git.title, N''), g.title) AS title,
+             g.thumb_url, g.image_url, g.sort_order, g.is_visible, g.show_in_footer, g.created_at,
+             gc.slug AS category_slug
+      FROM gallery_images g
+      LEFT JOIN gallery_image_translations git ON git.image_id = g.id AND git.lang_code = @lang
+      LEFT JOIN gallery_image_categories gic ON gic.image_id = g.id
+      LEFT JOIN gallery_categories gc ON gc.id = gic.category_id
+      WHERE g.is_visible = 1
+  `;
+  if (showInFooter !== null && showInFooter !== undefined) {
+    req.input('showInFooter', sql.Bit, showInFooter ? 1 : 0);
+    query += ` AND g.show_in_footer = @showInFooter`;
+  }
+  if (category && category !== '*' && category !== 'tat-ca' && category !== 'all') {
+    req.input('category', sql.NVarChar(50), category);
+    query += ` AND EXISTS (
+      SELECT 1 FROM gallery_image_categories gic2
+      JOIN gallery_categories gc2 ON gc2.id = gic2.category_id
+      WHERE gic2.image_id = g.id
+        AND (gc2.slug = @category OR CAST(gc2.id AS NVARCHAR(20)) = @category)
+    )`;
+  }
+  query += ` ORDER BY g.sort_order, g.id`;
+  const result = await req.query(query);
+
+  const imageMap = new Map();
+  for (const row of result.recordset) {
+    if (!imageMap.has(row.id)) {
+      imageMap.set(row.id, {
+        id: row.id,
+        title: row.title,
+        thumb_url: row.thumb_url,
+        image_url: row.image_url,
+        sort_order: row.sort_order,
+        is_visible: row.is_visible,
+        show_in_footer: row.show_in_footer,
+        created_at: row.created_at,
+        categories: [],
+      });
+    }
+    if (row.category_slug && row.category_slug !== '*' && row.category_slug !== 'tat-ca') {
+      const item = imageMap.get(row.id);
+      if (!item.categories.includes(row.category_slug)) {
+        item.categories.push(row.category_slug);
+      }
+    }
+  }
+  return Array.from(imageMap.values());
+}
+
+export async function listCategories(lang = 'vi') {
   const pool = await getPool();
   const result = await pool.request()
     .input('lang', sql.VarChar(5), lang)
     .query(`
-      SELECT g.id,
-             COALESCE(NULLIF(git.title, N''), g.title) AS title,
-             g.thumb_url, g.image_url, g.sort_order, g.is_visible, g.created_at
-      FROM gallery_images g
-      LEFT JOIN gallery_image_translations git ON git.image_id = g.id AND git.lang_code = @lang
-      WHERE g.is_visible = 1
-      ORDER BY g.sort_order
+      SELECT gc.id,
+             gc.slug,
+             COALESCE(NULLIF(gct.name, N''), gc.name) AS name,
+             gc.sort_order
+      FROM gallery_categories gc
+      LEFT JOIN gallery_category_translations gct ON gct.category_id = gc.id AND gct.lang_code = @lang
+      ORDER BY gc.sort_order
     `);
   return result.recordset;
 }

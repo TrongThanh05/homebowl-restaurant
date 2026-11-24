@@ -68,7 +68,7 @@ const MenuSection = () => {
               <div className="col-12">
                 <div className="item-ourmenu bo-rad-10 hov-img-zoom pos-relative m-t-30">
                   <img src={getImage('our-menu-16.jpg')} alt="IMG-MENU" />
-                  <Link to="/Menu" className="btn2 flex-c-m txt5 ab-c-m size9">
+                  <Link to="/Menu" className="btn2 flex-c-m txt5 ab-c-m size8">
                     {t('menuSection.dessert')}
                   </Link>
                 </div>

@@ -84,14 +84,26 @@ const Header = ({ onOpenSidebar }) => {
             </div>
 
             <div className="social flex-l-m flex-shrink-0">
-              <a href="#" aria-label="Tripadvisor">
-                <i className="fab fa-tripadvisor" aria-hidden="true"></i>
-              </a>
-              <a href="#" aria-label="Facebook">
+              <a
+                href="https://www.facebook.com/ngtrthanh05"
+                className="fs-15 c-white"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Facebook"
+              >
                 <i className="fab fa-facebook-f m-l-12" aria-hidden="true"></i>
               </a>
-              <a href="#" aria-label="Twitter">
-                <i className="fab fa-twitter m-l-12" aria-hidden="true"></i>
+              <a
+                href="https://www.instagram.com/ngtr_thanhf/"
+                className="fs-15 c-white"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Instagram"
+              >
+                <i
+                  className="fa-brands fa-instagram m-l-12"
+                  aria-hidden="true"
+                ></i>
               </a>
 
               <LanguageSelect className="m-l-14" short={true} />

@@ -10,8 +10,12 @@ function validateLang(lang) {
   }
 }
 
-export async function listVisible(lang = 'vi') {
-  return galleryRepo.listVisible(lang);
+export async function listVisible(lang = 'vi', showInFooter = null, category = null) {
+  return galleryRepo.listVisible(lang, showInFooter, category);
+}
+
+export async function listCategories(lang = 'vi') {
+  return galleryRepo.listCategories(lang);
 }
 
 export async function listAll() {

@@ -88,6 +88,11 @@ export async function listBlogCategories(lang = 'vi') {
 
 // ── COMMENTS ─────────────────────────────────────────────────
 
+export async function getApprovedCommentsBySlug(slug) {
+  if (!slug) throw badRequest('slug là bắt buộc');
+  return blogRepo.getApprovedCommentsBySlug(slug);
+}
+
 export async function listPendingComments(query) {
   const page = Math.max(1, parseInt(query.page || '1', 10));
   const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '10', 10)));

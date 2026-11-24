@@ -19,7 +19,7 @@ export default function App() {
         <Route path="/Gallery" element={<Gallery />} />
         <Route path="/Reservation" element={<Reservation />} />
         <Route path="/Blog" element={<Blog />} />
-        <Route path="/Blog/:id" element={<BlogDetail />} />
+        <Route path="/Blog/:slug" element={<BlogDetail />} />
         <Route path="/Contact" element={<Contact />} />
       </Route>
     </Routes>

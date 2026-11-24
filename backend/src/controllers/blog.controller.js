@@ -74,6 +74,13 @@ export async function listBlogCategories(req, res) {
   } catch (err) { sendError(res, err); }
 }
 
+export async function getApprovedComments(req, res) {
+  try {
+    const data = await blogService.getApprovedCommentsBySlug(req.params.slug);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
 export async function listPendingComments(req, res) {
   try {
     const query = Object.fromEntries(new URL('http://x' + req.url).searchParams);

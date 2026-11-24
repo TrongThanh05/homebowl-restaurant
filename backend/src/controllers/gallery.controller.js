@@ -8,7 +8,23 @@ import { env } from '../config/env.js';
 export async function listVisible(req, res) {
   try {
     const lang = resolveLang(req);
-    const data = await galleryService.listVisible(lang);
+    const showInFooterParam = req.query?.show_in_footer ?? req.query?.footer;
+    const showInFooter = showInFooterParam !== undefined
+      ? showInFooterParam === 'true' || showInFooterParam === '1'
+      : null;
+    const category = req.query?.category ?? req.query?.categorySlug ?? req.query?.category_slug;
+    const data = await galleryService.listVisible(lang, showInFooter, category);
+    sendSuccess(res, data, 200, {
+      'Content-Language': lang,
+      'Vary': 'Accept-Language',
+    });
+  } catch (err) { sendError(res, err); }
+}
+
+export async function listCategories(req, res) {
+  try {
+    const lang = resolveLang(req);
+    const data = await galleryService.listCategories(lang);
     sendSuccess(res, data, 200, {
       'Content-Language': lang,
       'Vary': 'Accept-Language',

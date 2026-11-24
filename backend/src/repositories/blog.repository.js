@@ -284,6 +284,20 @@ export async function approveComment(id, isApproved) {
   return result.recordset[0] || null;
 }
 
+export async function getApprovedCommentsBySlug(slug) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('slug', sql.NVarChar, slug)
+    .query(`
+      SELECT bc.id, bc.author_name, bc.content, bc.created_at
+      FROM blog_comments bc
+      JOIN blog_posts bp ON bp.id = bc.post_id
+      WHERE bp.slug = @slug AND bc.is_approved = 1
+      ORDER BY bc.created_at ASC
+    `);
+  return result.recordset;
+}
+
 export async function listPendingComments(page, pageSize) {
   const pool = await getPool();
   const offset = (page - 1) * pageSize;
