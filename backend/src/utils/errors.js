@@ -14,12 +14,12 @@ export function badRequest(message, code = 'BAD_REQUEST') {
   return new HttpError(400, message, code);
 }
 
-export function unauthorized(message = 'Chưa đăng nhập') {
-  return new HttpError(401, message, 'UNAUTHORIZED');
+export function unauthorized(message = 'Chưa đăng nhập', code = 'UNAUTHORIZED') {
+  return new HttpError(401, message, code);
 }
 
-export function forbidden(message = 'Không đủ quyền') {
-  return new HttpError(403, message, 'FORBIDDEN');
+export function forbidden(message = 'Không đủ quyền', code = 'FORBIDDEN') {
+  return new HttpError(403, message, code);
 }
 
 export function notFound(message = 'Không tìm thấy') {

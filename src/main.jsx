@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { LanguageProvider } from './i18n/LanguageProvider';
+import { AuthProvider } from './context/AuthContext';
 import App from './App.jsx';
 
 // CSS thư viện
@@ -17,12 +18,16 @@ import 'yet-another-react-lightbox/styles.css';
 // CSS template, import sau cùng để ghi đè thư viện
 import './styles/util.css';
 import './styles/main.css';
+import './styles/customer.css';
+import './styles/customer-pages.css';
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <LanguageProvider>
-        <App />
+        <AuthProvider>
+          <App />
+        </AuthProvider>
       </LanguageProvider>
     </BrowserRouter>
   </StrictMode>,

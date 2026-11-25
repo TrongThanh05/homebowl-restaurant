@@ -77,27 +77,27 @@ const IntroSection = () => {
             <div className="col-md-4 p-t-30">
               <div className="blo1">
                 <div className="wrap-pic-blo1 bo-rad-10 hov-img-zoom">
-                  <a href="#">
+                  <Link to="/Reservation">
                     <img src={getImage('intro-04.jpg')} alt="IMG-INTRO" />
-                  </a>
+                  </Link>
                 </div>
 
                 <div className="wrap-text-blo1 p-t-35">
-                  <a href="#">
+                  <Link to="/Reservation">
                     <h4 className="txt5 color0-hov trans-0-4 m-b-13">
                       {t('intro.wine.title')}
                     </h4>
-                  </a>
+                  </Link>
 
                   <p className="m-b-20">{t('intro.wine.text')}</p>
 
-                  <a href="#" className="txt4">
+                  <Link to="/Reservation" className="txt4">
                     {t('common.learnMore')}
                     <i
                       className="fa fa-long-arrow-right m-l-10"
                       aria-hidden="true"
                     ></i>
-                  </a>
+                  </Link>
                 </div>
               </div>
             </div>

@@ -7,10 +7,12 @@
   "scripts": {
     "start": "node --env-file=.env src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
+    "seed:accounts": "node --env-file=.env scripts/create-accounts.js",
     "test": "node --env-file=.env.example --test tests/app.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
+    "busboy": "^1.6.0",
     "jsonwebtoken": "^9.0.2",
     "mssql": "^11.0.1"
   },

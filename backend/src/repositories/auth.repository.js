@@ -2,16 +2,39 @@
 
 import { getPool, sql } from '../config/database.js';
 
+const USER_SELECT = `
+  SELECT u.id, u.email, u.password_hash, u.role_id, u.is_active, u.avatar,
+         r.name AS role_name,
+         e.id AS employee_id, e.is_active AS employee_is_active,
+         COALESCE(e.full_name, c.full_name) AS full_name
+  FROM users u
+  JOIN roles r ON r.id = u.role_id
+  LEFT JOIN employees e ON e.user_id = u.id
+  LEFT JOIN customers c ON c.user_id = u.id
+`;
+
 export async function findUserByEmail(email) {
   const pool = await getPool();
   const result = await pool.request()
     .input('email', sql.NVarChar, email)
+    .query(`${USER_SELECT} WHERE u.email = @email`);
+  return result.recordset[0] || null;
+}
+
+export async function findUserById(id) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('id', sql.Int, id)
     .query(`
-      SELECT u.id, u.email, u.password_hash, u.role_id, u.is_active,
-             r.name AS role_name
+      SELECT u.id, u.email, u.role_id, u.is_active, u.avatar,
+             r.name AS role_name,
+             e.id AS employee_id, e.is_active AS employee_is_active,
+             COALESCE(e.full_name, c.full_name) AS full_name
       FROM users u
       JOIN roles r ON r.id = u.role_id
-      WHERE u.email = @email
+      LEFT JOIN employees e ON e.user_id = u.id
+      LEFT JOIN customers c ON c.user_id = u.id
+      WHERE u.id = @id
     `);
   return result.recordset[0] || null;
 }

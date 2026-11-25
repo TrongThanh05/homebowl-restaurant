@@ -8,10 +8,18 @@ import Reservation from './pages/Reservation';
 import Blog from './pages/Blog';
 import BlogDetail from './pages/BlogDetail';
 import Contact from './pages/Contact';
+import AdminApp from './admin/AdminApp';
+import ProfilePage from './pages/ProfilePage';
+import ReservationHistoryPage from './pages/ReservationHistoryPage';
+import CustomerRoute from './components/common/CustomerRoute';
 
 export default function App() {
   return (
     <Routes>
+      {/* ── Khu vực quản trị ─────────────────────── */}
+      <Route path="/admin/*" element={<AdminApp />} />
+
+      {/* ── Website khách hàng ─────────────────────── */}
       <Route element={<Layout />}>
         <Route path="/" element={<Home />} />
         <Route path="/About" element={<About />} />
@@ -21,6 +29,14 @@ export default function App() {
         <Route path="/Blog" element={<Blog />} />
         <Route path="/Blog/:slug" element={<BlogDetail />} />
         <Route path="/Contact" element={<Contact />} />
+
+        {/* ── Trang khách hàng (yêu cầu đăng nhập) ── */}
+        <Route path="/profile" element={
+          <CustomerRoute><ProfilePage /></CustomerRoute>
+        } />
+        <Route path="/my-reservations" element={
+          <CustomerRoute><ReservationHistoryPage /></CustomerRoute>
+        } />
       </Route>
     </Routes>
   );

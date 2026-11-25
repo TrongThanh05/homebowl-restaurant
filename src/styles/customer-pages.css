@@ -1,0 +1,507 @@
+/* ============================================================
+   Customer Pages — Profile & Reservation History
+   Palette: dark brown #2c1f10, gold #ec1d25, cream #e8dfc8
+   Reuses: .container, .bg-title-page, .btn3, .txt11, .trans-0-4,
+           .m-r-*, .m-l-*, .p-t-*, .p-b-*, cust-status-pill,
+           cust-badge, cust-error-msg, cust-loading, cust-back-link
+   ============================================================ */
+
+/* ── Page banner (overrides .bg-title-page's min-height 545px) ── */
+.bg-title-page--customer {
+  min-height: 0;
+  background: linear-gradient(135deg, #2c1f10 0%, #4a3017 60%, #2c1f10 100%);
+  padding: 52px 15px 44px;
+}
+
+.bg-title-page--customer .txt-title-page {
+  color: #e8dfc8;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  margin: 0;
+  text-align: center;
+}
+
+/* ════════════════════════════════════════════════════════════
+   PROFILE PAGE
+   ════════════════════════════════════════════════════════════ */
+.profile-page {
+  min-height: 70vh;
+  background: #faf8f4;
+}
+
+/* Two-column layout: avatar | form */
+.profile-page__inner {
+  display: flex;
+  gap: 40px;
+  align-items: flex-start;
+}
+
+/* ── Avatar card (left column) ─────────────────────────────── */
+.profile-avatar-card {
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #fff;
+  border: 1px solid #ede9df;
+  border-radius: 10px;
+  padding: 32px 24px 28px;
+  text-align: center;
+  position: sticky;
+  top: 100px;
+}
+
+.profile-avatar-ring {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.profile-avatar-img {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #ec1d25;
+  display: block;
+  background: #f5f1e8;
+  box-shadow: 0 4px 16px rgba(200, 151, 60, 0.18);
+}
+
+.profile-avatar-preview-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  background: #ec1d25;
+  color: #fff;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.profile-avatar-name {
+  font-weight: 700;
+  color: #222;
+  font-size: 15px;
+  margin-bottom: 6px;
+  word-break: break-word;
+}
+
+.profile-avatar-since {
+  font-size: 12px;
+  color: #aaa;
+  margin-bottom: 20px;
+}
+
+.profile-avatar-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.profile-avatar-choose-btn {
+  font-size: 12px !important;
+  padding: 9px 16px !important;
+  letter-spacing: 0.5px;
+}
+
+.profile-avatar-hint {
+  font-size: 11px;
+  color: #bbb;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.profile-avatar-action-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* ── Profile form card (right column) ─────────────────────── */
+.profile-form-card {
+  flex: 1;
+  background: #fff;
+  border: 1px solid #ede9df;
+  border-radius: 10px;
+  padding: 36px 40px 32px;
+}
+
+.profile-form-heading {
+  font-size: 20px;
+  font-weight: 700;
+  color: #2c1f10;
+  margin: 0 0 28px;
+  padding-bottom: 16px;
+  border-bottom: 2px solid #f0ebe0;
+  letter-spacing: -0.3px;
+}
+
+/* ── Fields ────────────────────────────────────────────────── */
+.profile-field {
+  margin-bottom: 22px;
+}
+
+.profile-field__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 8px;
+}
+
+.profile-field__input {
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 14px;
+  color: #333;
+  box-sizing: border-box;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+  background: #fff;
+  font-family: inherit;
+}
+
+.profile-field__input:focus {
+  border-color: #ec1d25;
+  box-shadow: 0 0 0 3px rgba(200, 151, 60, 0.12);
+  outline: none;
+}
+
+.profile-field__input--ro {
+  background: #f7f4ee;
+  color: #aaa;
+  cursor: default;
+  border-color: #eee;
+}
+
+.profile-readonly-tag {
+  font-size: 10px;
+  font-weight: 500;
+  color: #bbb;
+  background: #f0ece4;
+  border-radius: 3px;
+  padding: 2px 7px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* ── Save row ──────────────────────────────────────────────── */
+.profile-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+/* ════════════════════════════════════════════════════════════
+   RESERVATION HISTORY PAGE
+   ════════════════════════════════════════════════════════════ */
+.resv-page {
+  min-height: 70vh;
+  background: #faf8f4;
+}
+
+/* ── Empty state ───────────────────────────────────────────── */
+.resv-empty-state {
+  text-align: center;
+  padding: 80px 20px;
+  color: #ccc;
+}
+
+.resv-empty-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+  display: block;
+  color: #e0d9cc;
+}
+
+.resv-empty-text {
+  font-size: 15px;
+  color: #aaa;
+}
+
+/* ── Table ─────────────────────────────────────────────────── */
+.resv-table-wrap {
+  overflow-x: auto;
+  background: #fff;
+  border: 1px solid #ede9df;
+  border-radius: 10px;
+}
+
+.resv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  min-width: 580px;
+}
+
+.resv-table thead th {
+  background: #f7f4ee;
+  padding: 14px 18px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  border-bottom: 1px solid #ede9df;
+  white-space: nowrap;
+}
+
+.resv-table td {
+  padding: 14px 18px;
+  border-bottom: 1px solid #f2ede4;
+  vertical-align: middle;
+  color: #444;
+}
+
+.resv-table__row:last-child td {
+  border-bottom: none;
+}
+
+.resv-table__row:hover td {
+  background: #fdfaf4;
+}
+
+.resv-table__date {
+  white-space: nowrap;
+  color: #555;
+}
+
+/* ── View detail button ───────────────────────────────────── */
+.resv-view-btn {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  border: 1px solid #ddd;
+  border-radius: 20px;
+  padding: 5px 14px;
+  font-size: 12px;
+  color: #666;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+
+.resv-view-btn:hover {
+  border-color: #ec1d25;
+  color: #ec1d25;
+}
+
+/* ── Pagination ───────────────────────────────────────────── */
+.resv-pagination {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 28px;
+  justify-content: center;
+}
+
+.resv-pagination__btn {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #555;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.resv-pagination__btn:hover:not(:disabled) {
+  border-color: #ec1d25;
+  color: #ec1d25;
+}
+
+.resv-pagination__btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.resv-pagination__info {
+  font-size: 13px;
+  color: #888;
+  min-width: 80px;
+  text-align: center;
+}
+
+/* ── Detail view ──────────────────────────────────────────── */
+.resv-detail-wrap {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.resv-detail-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: #2c1f10;
+  margin: 0 0 24px;
+  letter-spacing: -0.3px;
+}
+
+.resv-detail-card {
+  background: #fff;
+  border: 1px solid #ede9df;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.resv-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  border-bottom: 1px solid #f0ebe0;
+}
+
+.resv-detail-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 20px 24px;
+  border-right: 1px solid #f0ebe0;
+  border-bottom: 1px solid #f0ebe0;
+}
+
+.resv-detail-field:nth-child(even) {
+  border-right: none;
+}
+
+.resv-detail-field--full {
+  grid-column: 1 / -1;
+  border-right: none;
+}
+
+.resv-detail-field__label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #aaa;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.resv-detail-field__value {
+  font-size: 15px;
+  color: #333;
+  font-weight: 500;
+}
+
+/* ── Order items ──────────────────────────────────────────── */
+.resv-items-section {
+  padding: 20px 24px;
+}
+
+.resv-items-heading {
+  font-size: 13px;
+  font-weight: 700;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin: 0 0 16px;
+}
+
+.resv-items-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.resv-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #f5f1e8;
+  font-size: 14px;
+}
+
+.resv-item-row:last-child {
+  border-bottom: none;
+}
+
+.resv-item-name {
+  color: #333;
+  font-weight: 500;
+}
+
+.resv-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #888;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.resv-item-sep {
+  color: #ccc;
+}
+
+.resv-items-empty {
+  font-size: 14px;
+  color: #aaa;
+  font-style: italic;
+  margin: 0;
+}
+
+/* ════════════════════════════════════════════════════════════
+   RESPONSIVE
+   ════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  .profile-page__inner {
+    flex-direction: column;
+  }
+
+  .profile-avatar-card {
+    flex: none;
+    width: 100%;
+    position: static;
+  }
+
+  .profile-form-card {
+    padding: 28px 20px 24px;
+  }
+}
+
+@media (max-width: 600px) {
+  .bg-title-page--customer {
+    padding: 36px 15px 30px;
+  }
+  .bg-title-page--customer .txt-title-page {
+    font-size: 26px;
+  }
+
+  .resv-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .resv-detail-field,
+  .resv-detail-field--full {
+    border-right: none;
+  }
+
+  .resv-detail-field:nth-child(even) {
+    border-right: none;
+  }
+}

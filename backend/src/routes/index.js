@@ -18,6 +18,8 @@ import galleryRoutes from './gallery.routes.js';
 import eventsRoutes from './events.routes.js';
 import settingsRoutes from './settings.routes.js';
 import reportsRoutes from './reports.routes.js';
+import adminRoutes    from './admin.routes.js';
+import customerRoutes from './customer.routes.js';
 
 export function createApiRouter() {
   const router = createRouter();
@@ -38,6 +40,8 @@ export function createApiRouter() {
   router.use('/api', eventsRoutes);
   router.use('/api', settingsRoutes);
   router.use('/api', reportsRoutes);
+  router.use('/api', adminRoutes);
+  router.use('/api', customerRoutes);
 
   return router;
 }

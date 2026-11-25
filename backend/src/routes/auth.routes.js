@@ -1,13 +1,20 @@
 // src/routes/auth.routes.js
 
 import { createRouter } from '../utils/router.js';
-import { loginController, registerController, me } from '../controllers/auth.controller.js';
-import { authenticate } from '../middlewares/auth.js';
+import { createAuthController } from '../controllers/auth.controller.js';
+import { authenticate as defaultAuthenticate } from '../middlewares/auth.js';
 
-const router = createRouter();
+export function createAuthRoutes({
+  controller = createAuthController(),
+  authenticate = defaultAuthenticate,
+} = {}) {
+  const router = createRouter();
 
-router.post('/auth/login', loginController);
-router.post('/auth/register', registerController);
-router.get('/auth/me', authenticate, me);
+  router.post('/auth/login', controller.loginController);
+  router.post('/auth/register', controller.registerController);
+  router.get('/auth/me', authenticate, controller.me);
 
-export default router;
+  return router;
+}
+
+export default createAuthRoutes();

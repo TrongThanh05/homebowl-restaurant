@@ -3,51 +3,125 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { findUserByEmail, createUser, findRoleByName } from '../repositories/auth.repository.js';
-import { badRequest, unauthorized, conflict } from '../utils/errors.js';
+import * as defaultAuthRepo from '../repositories/auth.repository.js';
+import { badRequest, unauthorized, forbidden, conflict } from '../utils/errors.js';
+
+export const ADMIN_ROLES = Object.freeze(['ADMIN', 'MANAGER', 'WAITER', 'CHEF', 'CASHIER']);
+export const CUSTOMER_ROLE = 'CUSTOMER';
+export const VALID_ROLES = new Set([...ADMIN_ROLES, CUSTOMER_ROLE]);
+
+// Hash giả dùng để giữ thời gian kiểm tra ổn định khi email không tồn tại
+const DUMMY_BCRYPT_HASH = '$2b$10$6V5DDjlXALfREPx3SiSdTOXMqGEtB0aFAXbe4joGS9MtaLzBMlWeS';
+const INVALID_CREDENTIALS_MSG = 'Sai tài khoản hoặc mật khẩu';
 
 function validateEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 function validatePassword(password) {
   return typeof password === 'string' && password.length >= 6;
 }
 
-export async function login(email, password) {
-  if (!email || !password) throw badRequest('Email và mật khẩu là bắt buộc');
+export function isAccountDisabled(user) {
+  return !user.is_active || (user.employee_id != null && !user.employee_is_active);
+}
 
-  const user = await findUserByEmail(email);
-  if (!user) throw unauthorized('Email hoặc mật khẩu không đúng');
-  if (!user.is_active) throw unauthorized('Tài khoản đã bị vô hiệu hóa');
-
-  const match = await bcrypt.compare(password, user.password_hash);
-  if (!match) throw unauthorized('Email hoặc mật khẩu không đúng');
-
-  const token = jwt.sign(
-    { id: user.id, email: user.email, roleId: user.role_id, roleName: user.role_name },
-    env.JWT_SECRET,
-    { expiresIn: env.JWT_EXPIRES_IN }
-  );
-
+function formatUser(user) {
   return {
-    token,
-    user: { id: user.id, email: user.email, role: user.role_name },
+    id: user.id,
+    email: user.email,
+    role: user.role_name,
+    roleName: user.role_name,
+    full_name: user.full_name || null,
+    avatar: user.avatar || null,
   };
 }
 
-export async function register(email, password, roleName = 'CUSTOMER') {
-  if (!validateEmail(email)) throw badRequest('Định dạng email không hợp lệ');
-  if (!validatePassword(password)) throw badRequest('Mật khẩu phải có ít nhất 6 ký tự');
+export function createAuthService(repo = defaultAuthRepo) {
+  async function login(email, password) {
+    const normalizedEmail = typeof email === 'string' ? email.trim() : '';
+    if (!normalizedEmail || typeof password !== 'string' || !password) {
+      throw badRequest('Email và mật khẩu là bắt buộc');
+    }
 
-  const existing = await findUserByEmail(email);
-  if (existing) throw conflict('Email đã được sử dụng', 'EMAIL_EXISTS');
+    const user = await repo.findUserByEmail(normalizedEmail);
+    if (!user) {
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+      throw unauthorized(INVALID_CREDENTIALS_MSG);
+    }
 
-  const role = await findRoleByName(roleName);
-  if (!role) throw badRequest(`Role không hợp lệ: ${roleName}`);
+    const match = await bcrypt.compare(password, user.password_hash);
+    if (!match) {
+      throw unauthorized(INVALID_CREDENTIALS_MSG);
+    }
 
-  const passwordHash = await bcrypt.hash(password, 10);
-  const user = await createUser(email, passwordHash, role.id);
+    if (isAccountDisabled(user)) {
+      throw forbidden('Tài khoản đã bị khóa hoặc vô hiệu hóa', 'ACCOUNT_DISABLED');
+    }
 
-  return { id: user.id, email: user.email, role: roleName, created_at: user.created_at };
+    if (!user.role_name || !VALID_ROLES.has(user.role_name)) {
+      throw forbidden('Vai trò tài khoản không hợp lệ', 'INVALID_ROLE');
+    }
+
+    const token = jwt.sign(
+      { id: user.id, email: user.email, roleId: user.role_id, roleName: user.role_name },
+      env.JWT_SECRET,
+      { expiresIn: env.JWT_EXPIRES_IN }
+    );
+
+    return {
+      token,
+      user: formatUser(user),
+    };
+  }
+
+  async function register(email, password) {
+    const normalizedEmail = typeof email === 'string' ? email.trim() : '';
+    if (!validateEmail(normalizedEmail)) throw badRequest('Định dạng email không hợp lệ');
+    if (!validatePassword(password)) throw badRequest('Mật khẩu phải có ít nhất 6 ký tự');
+
+    const existing = await repo.findUserByEmail(normalizedEmail);
+    if (existing) throw conflict('Email đã được sử dụng', 'EMAIL_EXISTS');
+
+    // Luôn gán cứng role CUSTOMER ở backend, không nhận role từ frontend
+    const role = await repo.findRoleByName(CUSTOMER_ROLE);
+    if (!role) throw badRequest(`Role không hợp lệ: ${CUSTOMER_ROLE}`);
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = await repo.createUser(normalizedEmail, passwordHash, role.id);
+
+    return {
+      id: user.id,
+      email: user.email,
+      role: CUSTOMER_ROLE,
+      roleName: CUSTOMER_ROLE,
+      created_at: user.created_at,
+    };
+  }
+
+  async function getMe(userId) {
+    const user = await repo.findUserById(userId);
+    if (!user) {
+      throw unauthorized('Tài khoản không tồn tại hoặc phiên đã hết hạn');
+    }
+    if (isAccountDisabled(user)) {
+      throw forbidden('Tài khoản đã bị khóa hoặc vô hiệu hóa', 'ACCOUNT_DISABLED');
+    }
+    if (!user.role_name || !VALID_ROLES.has(user.role_name)) {
+      throw forbidden('Vai trò tài khoản không hợp lệ', 'INVALID_ROLE');
+    }
+
+    return {
+      ...formatUser(user),
+      roleId: user.role_id,
+    };
+  }
+
+  return { login, register, getMe };
 }
+
+const defaultService = createAuthService();
+
+export const login = defaultService.login;
+export const register = defaultService.register;
+export const getMe = defaultService.getMe;

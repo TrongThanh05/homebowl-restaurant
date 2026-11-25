@@ -680,16 +680,16 @@ input[type="date" i] {
   flex-shrink: 0;
 }
 
-.social a {
+.social > a {
   font-size: 15px;
   color: white;
 }
 
-.header-fixed .social a {
+.header-fixed .social > a {
   color: #222222;
 }
 
-.social a:hover {
+.social > a:hover {
   color: #ec1d25;
 }
 
