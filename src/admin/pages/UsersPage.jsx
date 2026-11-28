@@ -29,13 +29,13 @@ function fmtDT(s) {
 
 export default function UsersPage() {
   const { user: me } = useAuth();
-  const [data,     setData]     = useState({ items: [], total: 0 });
-  const [roles,    setRoles]    = useState([]);
-  const [loading,  setLoading]  = useState(true);
-  const [error,    setError]    = useState('');
-  const [page,     setPage]     = useState(1);
-  const [search,   setSearch]   = useState('');
-  const [filterRole, setFRole]  = useState('');
+  const [data,       setData]     = useState({ items: [], total: 0 });
+  const [roles,      setRoles]    = useState([]);
+  const [loading,    setLoading]  = useState(true);
+  const [error,      setError]    = useState('');
+  const [page,       setPage]     = useState(1);
+  const [search,     setSearch]   = useState('');
+  const [filterRole, setFRole]    = useState('');
 
   // Inline edit
   const [editing,  setEditing]  = useState(null); // { id, role_id, is_active }
@@ -76,20 +76,42 @@ export default function UsersPage() {
 
   return (
     <div>
+      {/* Page header */}
+      <div className="adm-page-header">
+        <div className="adm-page-header__left">
+          <h1 className="adm-page-title">Tài khoản</h1>
+          <p className="adm-page-subtitle">Phân quyền và kiểm soát trạng thái tài khoản hệ thống</p>
+        </div>
+      </div>
+
       {error && <AlertBox type="error">{error}</AlertBox>}
 
       <div className="adm-alert adm-alert--warn adm-mb-4">
-        <i className="fas fa-shield-alt" /> Trang này chỉ dành cho ADMIN. Thay đổi role ảnh hưởng ngay đến quyền truy cập.
+        <i className="fas fa-shield-alt" style={{ marginTop: 2 }} />
+        <span>Trang này chỉ dành cho ADMIN. Thay đổi vai trò sẽ ảnh hưởng ngay đến quyền truy cập của tài khoản.</span>
       </div>
 
       <div className="adm-card">
         <div className="adm-card__header" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <span className="adm-card__title">Tài khoản hệ thống ({data.total ?? 0})</span>
-          <div className="adm-flex" style={{ gap: 8, flexWrap: 'wrap', flex: 1, justifyContent: 'flex-end' }}>
-            <input className="adm-input" style={{ maxWidth: 200 }} placeholder="Email hoặc tên..."
-              value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-            <select className="adm-select" style={{ maxWidth: 160 }}
-              value={filterRole} onChange={(e) => { setFRole(e.target.value); setPage(1); }}>
+          <span className="adm-card__title">
+            Tài khoản hệ thống <span className="adm-text-muted" style={{ fontWeight: 400 }}>({data.total ?? 0})</span>
+          </span>
+          <div className="adm-flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="adm-search-wrap">
+              <i className="fas fa-search adm-search-icon" />
+              <input
+                className="adm-input adm-input--search"
+                placeholder="Email hoặc tên..."
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              />
+            </div>
+            <select
+              className="adm-select"
+              style={{ maxWidth: 160 }}
+              value={filterRole}
+              onChange={(e) => { setFRole(e.target.value); setPage(1); }}
+            >
               <option value="">Tất cả vai trò</option>
               {roles.map((r) => (
                 <option key={r.id} value={r.id}>{ROLE_VI[r.name] || r.name}</option>
@@ -98,7 +120,7 @@ export default function UsersPage() {
           </div>
         </div>
 
-        {upError && <div style={{ padding: '0 20px' }}><AlertBox type="error">{upError}</AlertBox></div>}
+        {upError && <div style={{ padding: '12px 20px 0' }}><AlertBox type="error">{upError}</AlertBox></div>}
 
         {loading ? <Spinner /> : (
           <>
@@ -106,7 +128,7 @@ export default function UsersPage() {
               <table className="adm-table">
                 <thead>
                   <tr>
-                    <th>Email</th>
+                    <th>Tài khoản</th>
                     <th>Họ tên</th>
                     <th>Vai trò</th>
                     <th style={{ textAlign: 'center' }}>Trạng thái</th>
@@ -116,23 +138,42 @@ export default function UsersPage() {
                 </thead>
                 <tbody>
                   {data.items.length === 0 ? (
-                    <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--adm-text-muted)' }}>Không có tài khoản</td></tr>
+                    <tr><td colSpan={6} style={{ textAlign: 'center', padding: 40, color: 'var(--adm-text-muted)' }}>
+                      <i className="fas fa-user-lock" style={{ fontSize: 24, marginBottom: 8, display: 'block', opacity: .4 }} />
+                      Không có tài khoản nào
+                    </td></tr>
                   ) : data.items.map((u) => {
                     const isEditing = editing?.id === u.id;
                     const isSelf    = me?.id === u.id;
                     return (
-                      <tr key={u.id} style={isEditing ? { background: '#f0fdf4' } : undefined}>
+                      <tr key={u.id} className={isEditing ? 'adm-row-editing' : undefined}>
                         <td>
-                          <div style={{ fontWeight: 500 }}>{u.email}</div>
-                          {isSelf && <div style={{ fontSize: 10, color: 'var(--adm-accent)' }}>← Bạn</div>}
+                          <div className="adm-avatar-chip">
+                            <div className="adm-avatar adm-avatar--sm">
+                              {(u.full_name || u.email || '?').charAt(0).toUpperCase()}
+                            </div>
+                            <div>
+                              <div style={{ fontWeight: 500 }}>
+                                {u.email}
+                                {isSelf && (
+                                  <span className="adm-badge adm-badge--accent" style={{ marginLeft: 8, fontSize: 10, padding: '1px 7px' }}>
+                                    Bạn
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
                         </td>
-                        <td>{u.full_name || '—'}</td>
+                        <td>{u.full_name || <span className="adm-text-muted">—</span>}</td>
                         <td>
                           {isEditing ? (
-                            <select className="adm-select adm-btn--sm" style={{ width: 'auto' }}
+                            <select
+                              className="adm-select adm-btn--sm"
+                              style={{ width: 'auto', minWidth: 120 }}
                               value={editing.role_id}
                               onChange={(e) => setEditing({ ...editing, role_id: Number(e.target.value) })}
-                              disabled={saving || isSelf}>
+                              disabled={saving || isSelf}
+                            >
                               {roles.map((r) => (
                                 <option key={r.id} value={r.id}>{ROLE_VI[r.name] || r.name}</option>
                               ))}
@@ -145,12 +186,20 @@ export default function UsersPage() {
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           {isEditing ? (
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'center', cursor: 'pointer' }}>
-                              <input type="checkbox"
-                                checked={editing.is_active}
-                                onChange={(e) => setEditing({ ...editing, is_active: e.target.checked })}
-                                disabled={saving || isSelf} />
-                              <span style={{ fontSize: 12 }}>{editing.is_active ? 'Hoạt động' : 'Vô hiệu'}</span>
+                            <label className="adm-toggle-label" style={{ justifyContent: 'center' }}>
+                              <div
+                                className={`adm-toggle${editing.is_active ? ' adm-toggle--on' : ''}`}
+                                onClick={() => !saving && !isSelf && setEditing({ ...editing, is_active: !editing.is_active })}
+                                role="switch"
+                                aria-checked={editing.is_active}
+                                tabIndex={0}
+                                onKeyDown={(e) => e.key === ' ' && !saving && !isSelf && setEditing({ ...editing, is_active: !editing.is_active })}
+                              >
+                                <div className="adm-toggle__thumb" />
+                              </div>
+                              <span style={{ fontSize: 12, fontWeight: 500 }}>
+                                {editing.is_active ? 'Hoạt động' : 'Vô hiệu'}
+                              </span>
                             </label>
                           ) : (
                             <span className={`adm-badge ${u.is_active ? 'adm-badge--success' : 'adm-badge--muted'}`}>
@@ -158,17 +207,17 @@ export default function UsersPage() {
                             </span>
                           )}
                         </td>
-                        <td style={{ whiteSpace: 'nowrap' }}>{fmtDT(u.created_at)}</td>
+                        <td className="adm-nowrap">{fmtDT(u.created_at)}</td>
                         <td style={{ textAlign: 'right' }}>
                           {isEditing ? (
-                            <>
+                            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                               <button className="adm-btn adm-btn--primary adm-btn--sm" onClick={handleSave} disabled={saving}>
                                 {saving ? '...' : 'Lưu'}
-                              </button>{' '}
+                              </button>
                               <button className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => setEditing(null)} disabled={saving}>
                                 Hủy
                               </button>
-                            </>
+                            </div>
                           ) : (
                             <button className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => startEdit(u)} disabled={isSelf}>
                               <i className="fas fa-pen" /> Sửa

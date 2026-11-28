@@ -1,227 +1,317 @@
 // src/admin/pages/PaymentsPage.jsx
-// Danh sách thanh toán + tạo payment mới cho một đơn hàng
+// Lịch sử thanh toán & ghi nhận thanh toán mới dùng tổng tiền chính thức từ backend (vw_order_totals)
 
-import { useState, useEffect, useCallback } from 'react';
-import { getPayments, createPayment, getOrderTotals } from '../services/paymentsService.js';
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { createPayment, getOrderTotals, getPayments } from '../services/paymentsService.js';
 import { getOrders } from '../services/ordersService.js';
-import Spinner from '../components/Spinner.jsx';
+import { formatDateTime, formatVND } from '../utils/adminFormat.js';
+import DataTable from '../components/DataTable.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
+import FormModal from '../components/FormModal.jsx';
 import AlertBox from '../components/AlertBox.jsx';
-import Pagination from '../components/Pagination.jsx';
+import LoadingSpinner from '../components/LoadingSpinner.jsx';
 
-const METHOD_LABEL = {
-  CASH:     'Tiền mặt',
-  CARD:     'Thẻ',
-  TRANSFER: 'Chuyển khoản',
-  E_WALLET: 'Ví điện tử',
-};
-
-const METHOD_OPTS = Object.entries(METHOD_LABEL).map(([v, l]) => ({ value: v, label: l }));
-
-function fmtVND(n) {
-  if (n == null) return '—';
-  return new Intl.NumberFormat('vi-VN').format(n) + 'đ';
-}
-function fmtDT(s) {
-  if (!s) return '—';
-  return new Date(s).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
-}
+const METHOD_OPTIONS = [
+  { value: 'CASH', label: 'Tiền mặt (CASH)' },
+  { value: 'CARD', label: 'Thẻ (CARD)' },
+  { value: 'TRANSFER', label: 'Chuyển khoản (TRANSFER)' },
+  { value: 'E_WALLET', label: 'Ví điện tử (E_WALLET)' },
+];
 
 const EMPTY_FORM = { order_id: '', method: 'CASH', amount: '' };
 
 export default function PaymentsPage() {
-  const [data,    setData]    = useState({ items: [], meta: {} });
+  const [data, setData] = useState({ items: [], meta: { total: 0 } });
   const [loading, setLoading] = useState(true);
-  const [error,   setError]   = useState('');
-  const [page,    setPage]    = useState(1);
+  const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
 
-  // Create payment modal
-  const [modal,      setModal]      = useState(false);
-  const [form,       setForm]       = useState(EMPTY_FORM);
-  const [formErrors, setFErrors]    = useState({});
-  const [formError,  setFError]     = useState('');
-  const [saving,     setSaving]     = useState(false);
-  const [totals,     setTotals]     = useState(null);
-  const [toLoading,  setToLoading]  = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formErrors, setFormErrors] = useState({});
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  // Pending orders for dropdown
-  const [pendingOrders, setPending] = useState([]);
+  const [pendingOrders, setPendingOrders] = useState([]);
+  const [totals, setTotals] = useState(null);
+  const [totalsLoading, setTotalsLoading] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  const fetchPayments = useCallback(async (targetPage) => {
+    return getPayments({ page: targetPage, pageSize: 20 });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchPayments(page)
+      .then((res) => {
+        if (active) {
+          setData(res || { items: [], meta: { total: 0 } });
+          setError('');
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.response?.data?.error?.message || err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchPayments, page]);
+
+  async function reload() {
+    setLoading(true);
+    setError('');
     try {
-      const res = await getPayments({ page, pageSize: 20 });
-      setData(res);
-    } catch (e) {
-      setError(e.response?.data?.error?.message || e.message);
-    } finally { setLoading(false); }
-  }, [page]);
+      const res = await fetchPayments(page);
+      setData(res || { items: [], meta: { total: 0 } });
+    } catch (err) {
+      setError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
-  useEffect(() => { load(); }, [load]);
+  async function openCreateModal() {
+    setForm(EMPTY_FORM);
+    setFormErrors({});
+    setFormError('');
+    setTotals(null);
+    setModalOpen(true);
 
-  async function openModal() {
-    setForm(EMPTY_FORM); setFErrors({}); setFError(''); setTotals(null);
-    setModal(true);
-    // Load open/serving orders
     try {
-      const r = await getOrders({ status: 'SERVING', pageSize: 100 });
-      const r2 = await getOrders({ status: 'OPEN', pageSize: 100 });
-      const all = [...(r.items || []), ...(r2.items || [])];
-      setPending(all);
-    } catch { setPending([]); }
+      const [servingRes, openRes] = await Promise.all([
+        getOrders({ status: 'SERVING', pageSize: 50 }),
+        getOrders({ status: 'OPEN', pageSize: 50 }),
+      ]);
+      setPendingOrders([...(servingRes?.items || []), ...(openRes?.items || [])]);
+    } catch {
+      setPendingOrders([]);
+    }
   }
 
   async function handleOrderChange(orderId) {
     setForm((f) => ({ ...f, order_id: orderId, amount: '' }));
     setTotals(null);
     if (!orderId) return;
-    setToLoading(true);
+
+    setTotalsLoading(true);
     try {
       const t = await getOrderTotals(orderId);
       setTotals(t);
-      const remaining = Number(t.total_amount) - Number(t.paid_amount || 0);
+      const remaining = Math.max(0, Number(t.total_amount || 0) - Number(t.paid_amount || 0));
       setForm((f) => ({ ...f, amount: remaining > 0 ? String(remaining) : '' }));
-    } catch { setTotals(null); }
-    finally { setToLoading(false); }
-  }
-
-  function validate() {
-    const e = {};
-    if (!form.order_id)                              e.order_id = 'Vui lòng chọn đơn hàng';
-    if (!form.method)                                e.method   = 'Vui lòng chọn phương thức';
-    if (!form.amount || Number(form.amount) <= 0)   e.amount   = 'Số tiền phải lớn hơn 0';
-    if (totals && form.amount) {
-      const remaining = Number(totals.total_amount) - Number(totals.paid_amount || 0);
-      if (Number(form.amount) > remaining + 0.01)   e.amount   = `Vượt quá số tiền còn lại (${fmtVND(remaining)})`;
+    } catch {
+      setTotals(null);
+    } finally {
+      setTotalsLoading(false);
     }
-    setFErrors(e);
-    return !Object.keys(e).length;
   }
 
-  async function handleSave() {
-    if (!validate()) return;
-    setSaving(true); setFError('');
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const errs = {};
+    const remaining = totals
+      ? Math.max(0, Number(totals.total_amount || 0) - Number(totals.paid_amount || 0))
+      : null;
+
+    if (!form.order_id) errs.order_id = 'Vui lòng chọn đơn hàng';
+    if (!form.method) errs.method = 'Vui lòng chọn phương thức';
+    if (!form.amount || Number(form.amount) <= 0) errs.amount = 'Số tiền phải lớn hơn 0';
+    else if (remaining !== null && Number(form.amount) > remaining + 0.01) {
+      errs.amount = `Vượt quá số tiền còn lại (${formatVND(remaining)})`;
+    }
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSaving(true);
+    setFormError('');
     try {
-      await createPayment({ order_id: Number(form.order_id), method: form.method, amount: Number(form.amount) });
-      setModal(false);
-      load();
-    } catch (e) {
-      setFError(e.response?.data?.error?.message || e.message);
-    } finally { setSaving(false); }
+      await createPayment({
+        order_id: Number(form.order_id),
+        method: form.method,
+        amount: Number(form.amount),
+      });
+      setModalOpen(false);
+      reload();
+    } catch (err) {
+      setFormError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
-  const remaining = totals ? Number(totals.total_amount) - Number(totals.paid_amount || 0) : null;
+  const remaining = totals
+    ? Math.max(0, Number(totals.total_amount || 0) - Number(totals.paid_amount || 0))
+    : null;
+
+  const columns = [
+    {
+      key: 'id',
+      label: 'Mã GD',
+      sortable: true,
+      render: (p) => <span className="adm-text-muted">#{p.id}</span>,
+    },
+    {
+      key: 'order_id',
+      label: 'Đơn hàng',
+      sortable: true,
+      render: (p) => (
+        <Link to={`/admin/orders/${p.order_id}`} className="adm-fw-700 adm-text-accent">
+          Đơn #{p.order_id}
+        </Link>
+      ),
+    },
+    {
+      key: 'method',
+      label: 'Phương thức',
+      sortable: true,
+      render: (p) => <StatusBadge status={p.method} />,
+    },
+    {
+      key: 'amount',
+      label: 'Số tiền',
+      align: 'right',
+      sortable: true,
+      render: (p) => <span className="adm-fw-700">{formatVND(p.amount)}</span>,
+    },
+    {
+      key: 'paid_at',
+      label: 'Thời gian',
+      sortable: true,
+      render: (p) => <span className="adm-nowrap">{formatDateTime(p.paid_at)}</span>,
+    },
+  ];
 
   return (
     <div>
-      {error && <AlertBox type="error">{error}</AlertBox>}
-
-      <div className="adm-card">
-        <div className="adm-card__header">
-          <span className="adm-card__title">Thanh toán ({data.meta?.total ?? 0})</span>
-          <button className="adm-btn adm-btn--primary" onClick={openModal}>
-            <i className="fas fa-plus" /> Tạo thanh toán
+      <div className="adm-page-header">
+        <div className="adm-page-header__left">
+          <h1 className="adm-page-title">Thanh toán</h1>
+          <p className="adm-page-subtitle">
+            Lịch sử giao dịch và thu ngân theo đơn hàng
+          </p>
+        </div>
+        <div className="adm-page-header__actions">
+          <button
+            type="button"
+            className="adm-btn adm-btn--primary"
+            onClick={openCreateModal}
+          >
+            <i className="fas fa-plus" aria-hidden="true" /> Tạo thanh toán
           </button>
         </div>
-
-        {loading ? <Spinner /> : (
-          <>
-            <div className="adm-table-wrap">
-              <table className="adm-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Đơn hàng</th>
-                    <th>Phương thức</th>
-                    <th style={{ textAlign: 'right' }}>Số tiền</th>
-                    <th>Thời gian</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.length === 0 ? (
-                    <tr><td colSpan={5} style={{ textAlign: 'center', padding: 32, color: 'var(--adm-text-muted)' }}>Chưa có thanh toán</td></tr>
-                  ) : data.items.map((p) => (
-                    <tr key={p.id}>
-                      <td className="adm-text-muted">#{p.id}</td>
-                      <td>Đơn #{p.order_id}</td>
-                      <td><span className="adm-badge adm-badge--accent">{METHOD_LABEL[p.method] || p.method}</span></td>
-                      <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--adm-accent)' }}>{fmtVND(p.amount)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDT(p.paid_at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={page} total={data.meta?.total ?? 0} pageSize={20} onChange={setPage} />
-          </>
-        )}
       </div>
 
-      {/* Create modal */}
-      {modal && (
-        <div className="adm-modal-backdrop">
-          <div className="adm-modal">
-            <div className="adm-modal__header">
-              <span className="adm-modal__title">Tạo thanh toán</span>
-              <button className="adm-modal__close" onClick={() => setModal(false)}>×</button>
-            </div>
-            <div className="adm-modal__body">
-              {formError && <AlertBox type="error">{formError}</AlertBox>}
+      <DataTable
+        columns={columns}
+        rows={data.items || []}
+        loading={loading}
+        error={error}
+        searchable
+        searchPlaceholder="Tìm theo mã đơn, phương thức..."
+        page={page}
+        pageSize={20}
+        total={data.meta?.total ?? 0}
+        onPageChange={(next) => {
+          setLoading(true);
+          setPage(next);
+        }}
+        emptyIcon="fas fa-credit-card"
+        emptyTitle="Chưa có giao dịch thanh toán nào"
+      />
 
-              <div className="adm-form-group">
-                <label className="adm-label">Đơn hàng *</label>
-                <select className={`adm-select${formErrors.order_id ? ' error' : ''}`}
-                  value={form.order_id} onChange={(e) => handleOrderChange(e.target.value)} disabled={saving}>
-                  <option value="">— Chọn đơn hàng —</option>
-                  {pendingOrders.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      Đơn #{o.id} — Bàn {o.table_code || o.table_id} ({o.status === 'OPEN' ? 'Mới mở' : 'Đang phục vụ'})
-                    </option>
-                  ))}
-                </select>
-                {formErrors.order_id && <div className="adm-error-msg">{formErrors.order_id}</div>}
-              </div>
+      {modalOpen && (
+        <FormModal
+          title="Ghi nhận thanh toán"
+          onClose={() => setModalOpen(false)}
+          onSubmit={handleSubmit}
+          submitLabel="Xác nhận thanh toán"
+          loading={saving}
+          maxWidth={480}
+        >
+          {formError && <AlertBox type="error">{formError}</AlertBox>}
 
-              {toLoading && <Spinner text="Đang tính tổng tiền..." />}
-
-              {totals && (
-                <div className="adm-alert adm-alert--info adm-mb-4">
-                  <div>
-                    <div>Tổng đơn: <strong>{fmtVND(totals.total_amount)}</strong></div>
-                    <div>Đã thanh toán: <strong>{fmtVND(totals.paid_amount)}</strong></div>
-                    <div>Còn lại: <strong style={{ color: 'var(--adm-accent)' }}>{fmtVND(remaining)}</strong></div>
-                  </div>
-                </div>
-              )}
-
-              <div className="adm-form-group">
-                <label className="adm-label">Phương thức *</label>
-                <select className={`adm-select${formErrors.method ? ' error' : ''}`}
-                  value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })} disabled={saving}>
-                  {METHOD_OPTS.map(({ value, label }) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-                {formErrors.method && <div className="adm-error-msg">{formErrors.method}</div>}
-              </div>
-
-              <div className="adm-form-group">
-                <label className="adm-label">Số tiền (VNĐ) *</label>
-                <input type="number" min="0" step="1000"
-                  className={`adm-input${formErrors.amount ? ' error' : ''}`}
-                  value={form.amount}
-                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                  disabled={saving} placeholder="0" />
-                {formErrors.amount && <div className="adm-error-msg">{formErrors.amount}</div>}
-              </div>
-            </div>
-            <div className="adm-modal__footer">
-              <button className="adm-btn adm-btn--outline" onClick={() => setModal(false)} disabled={saving}>Hủy</button>
-              <button className="adm-btn adm-btn--primary" onClick={handleSave} disabled={saving}>
-                {saving ? 'Đang xử lý...' : 'Xác nhận thanh toán'}
-              </button>
-            </div>
+          <div className="adm-form-group">
+            <label htmlFor="payment-order-id" className="adm-label">
+              Đơn hàng *
+            </label>
+            <select
+              id="payment-order-id"
+              className={`adm-select${formErrors.order_id ? ' error' : ''}`}
+              value={form.order_id}
+              onChange={(e) => handleOrderChange(e.target.value)}
+              disabled={saving}
+            >
+              <option value="">— Chọn đơn hàng cần thanh toán —</option>
+              {pendingOrders.map((o) => (
+                <option key={o.id} value={o.id}>
+                  Đơn #{o.id} — Bàn {o.table_code || o.table_id} ({o.status})
+                </option>
+              ))}
+            </select>
+            {formErrors.order_id && <div className="adm-error-msg">{formErrors.order_id}</div>}
           </div>
-        </div>
+
+          {totalsLoading && <LoadingSpinner inline text="Đang tải tổng tiền từ hệ thống..." />}
+
+          {totals && (
+            <div className="adm-alert adm-alert--info flex-column mb-3">
+              <div className="d-flex justify-content-between w-100">
+                <span>Tổng đơn (vw_order_totals):</span>
+                <strong>{formatVND(totals.total_amount)}</strong>
+              </div>
+              <div className="d-flex justify-content-between w-100">
+                <span>Đã thanh toán:</span>
+                <strong>{formatVND(totals.paid_amount)}</strong>
+              </div>
+              <div className="d-flex justify-content-between w-100 pt-1 border-top">
+                <span>Còn lại:</span>
+                <strong className="adm-text-accent">{formatVND(remaining)}</strong>
+              </div>
+            </div>
+          )}
+
+          <div className="adm-form-group">
+            <label htmlFor="payment-method" className="adm-label">
+              Phương thức *
+            </label>
+            <select
+              id="payment-method"
+              className={`adm-select${formErrors.method ? ' error' : ''}`}
+              value={form.method}
+              onChange={(e) => setForm((f) => ({ ...f, method: e.target.value }))}
+              disabled={saving}
+            >
+              {METHOD_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            {formErrors.method && <div className="adm-error-msg">{formErrors.method}</div>}
+          </div>
+
+          <div className="adm-form-group mb-0">
+            <label htmlFor="payment-amount" className="adm-label">
+              Số tiền (VNĐ) *
+            </label>
+            <input
+              id="payment-amount"
+              type="number"
+              min="1"
+              step="1000"
+              className={`adm-input${formErrors.amount ? ' error' : ''}`}
+              value={form.amount}
+              onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
+              disabled={saving}
+              placeholder="0"
+            />
+            {formErrors.amount && <div className="adm-error-msg">{formErrors.amount}</div>}
+          </div>
+        </FormModal>
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 // src/admin/services/menuService.js
+// Service quản lý danh mục, món ăn và bản dịch tiếng Anh (*_translations)
 
 import adminApi from './adminApi.js';
 
@@ -23,10 +24,12 @@ export async function deleteCategory(id) {
   return res.data?.data;
 }
 
+export async function upsertCategoryTranslation(id, lang, body) {
+  const res = await adminApi.patch(`/menu-categories/${id}/translations/${lang}`, body);
+  return res.data?.data;
+}
+
 // ── Items ───────────────────────────────────────────────────
-// Dùng /admin/menu-items thay vì /menu-items:
-//   - /menu-items lọc is_available=1 (public) và không có search
-//   - /admin/menu-items trả cả món ngừng bán + search
 export async function getMenuItems(params = {}) {
   const res = await adminApi.get('/admin/menu-items', { params });
   const d = res.data?.data;
@@ -35,8 +38,8 @@ export async function getMenuItems(params = {}) {
   return { items: [], meta: {} };
 }
 
-export async function getMenuItem(id) {
-  const res = await adminApi.get(`/menu-items/${id}`);
+export async function getMenuItem(id, params = {}) {
+  const res = await adminApi.get(`/menu-items/${id}`, { params });
   return res.data?.data;
 }
 
@@ -52,5 +55,15 @@ export async function updateMenuItem(id, body) {
 
 export async function setAvailability(id, is_available) {
   const res = await adminApi.patch(`/menu-items/${id}/availability`, { is_available });
+  return res.data?.data;
+}
+
+export async function getItemTranslations(id) {
+  const res = await adminApi.get(`/menu-items/${id}/translations`);
+  return res.data?.data ?? [];
+}
+
+export async function upsertItemTranslation(id, lang, body) {
+  const res = await adminApi.patch(`/menu-items/${id}/translations/${lang}`, body);
   return res.data?.data;
 }

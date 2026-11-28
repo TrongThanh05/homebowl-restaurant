@@ -1,37 +1,67 @@
 // src/admin/components/AdminLayout.jsx
+// Bố cục chung khu vực quản trị: Sidebar cố định, Topbar tiện ích, vùng nội dung
 
-import { useState } from 'react';
-import { Outlet, useLocation, Navigate, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Outlet, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth.js';
+import { useLanguage } from '../../i18n/languageContext.js';
 import { isAdminRole } from '../../utils/authRoles.js';
-import AdminSidebar from './AdminSidebar.jsx';
-import Spinner from './Spinner.jsx';
+import { PAGE_META } from '../constants/navigation.js';
+import { useSiteBranding } from '../hooks/useSiteBranding.js';
+import { useNotifications } from '../hooks/useNotifications.js';
+import Sidebar from './Sidebar.jsx';
+import Topbar from './Topbar.jsx';
+import LoadingSpinner from './LoadingSpinner.jsx';
 
-// Map path → tên tiếng Việt cho topbar
-const PAGE_TITLES = {
-  '/admin':                 'Tổng quan',
-  '/admin/tables':          'Quản lý bàn',
-  '/admin/orders':          'Đơn hàng',
-  '/admin/reservations':    'Đặt bàn',
-  '/admin/payments':        'Thanh toán',
-  '/admin/menu-categories': 'Danh mục thực đơn',
-  '/admin/menu-items':      'Món ăn',
-  '/admin/employees':       'Nhân viên',
-  '/admin/users':           'Tài khoản hệ thống',
-  '/admin/reports':         'Báo cáo doanh thu',
-};
+const SIDEBAR_COLLAPSED_KEY = 'adm_sidebar_collapsed';
+
+function readCollapsedInitial() {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 export default function AdminLayout() {
-  const { user, loading, signOut } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { user, loading } = useAuth();
+  const { lang, t } = useLanguage();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(readCollapsedInitial);
   const location = useLocation();
-  const navigate = useNavigate();
 
-  if (loading) return (
-    <div className="adm-root" style={{ height: '100vh' }}>
-      <Spinner text="Đang xác thực..." />
-    </div>
-  );
+  const isAuthorizedStaff = Boolean(user && isAdminRole(user.roleName));
+  const branding = useSiteBranding(lang);
+  const notifications = useNotifications(isAuthorizedStaff ? user?.roleName : null);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    function onKeyDown(e) {
+      if (e.key === 'Escape') setMobileOpen(false);
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
+
+  function handleToggleCollapse() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
+  if (loading) {
+    return (
+      <div className="adm-root d-flex align-items-center justify-content-center" style={{ height: '100vh' }}>
+        <LoadingSpinner text="Đang xác thực..." />
+      </div>
+    );
+  }
 
   if (!user) {
     return (
@@ -44,48 +74,43 @@ export default function AdminLayout() {
   }
   if (!isAdminRole(user.roleName)) return <Navigate to="/" replace />;
 
-  function handleSignOut() {
-    signOut();
-    navigate('/', { replace: true });
-  }
-
-  const title = PAGE_TITLES[location.pathname] || 'Quản trị';
-  const initials = (user.email || 'A').slice(0, 1).toUpperCase();
+  // Khớp PAGE_META kể cả route động /admin/orders/:id
+  const basePath = location.pathname.startsWith('/admin/orders/')
+    ? '/admin/orders'
+    : location.pathname;
+  const meta = PAGE_META[basePath];
+  const resolvedTitle = meta
+    ? (t(meta.titleKey) !== meta.titleKey ? t(meta.titleKey) : meta.fallbackTitle)
+    : 'Quản trị';
 
   return (
-    <div className="adm-root">
+    <div className={`adm-root${collapsed ? ' adm-root--collapsed' : ''}`}>
       <div className="adm-shell">
-        {/* Overlay mobile */}
-        {sidebarOpen && (
+        {mobileOpen && (
           <div
-            style={{ position: 'fixed', inset: 0, zIndex: 199, background: 'rgba(0,0,0,.3)' }}
-            onClick={() => setSidebarOpen(false)}
+            className="adm-mobile-backdrop"
+            onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
           />
         )}
 
-        <AdminSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+        <Sidebar
+          open={mobileOpen}
+          collapsed={collapsed}
+          onClose={() => setMobileOpen(false)}
+          branding={branding}
+        />
 
-        <div style={{ flex: 1 }}>
-          {/* Topbar */}
-          <header className="adm-topbar">
-            <button
-              className="adm-topbar__menu-btn"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Mở menu"
-            >
-              <i className="fas fa-bars" />
-            </button>
-            <span className="adm-topbar__title">{title}</span>
-            <div className="adm-topbar__user">
-              <div className="adm-topbar__avatar" aria-hidden="true">{initials}</div>
-              <span className="d-none d-md-inline">{user.roleName}</span>
-              <button className="adm-topbar__btn" onClick={handleSignOut} title="Đăng xuất">
-                <i className="fas fa-sign-out-alt" />
-              </button>
-            </div>
-          </header>
+        <div className="adm-content-wrap">
+          <Topbar
+            pageTitle={resolvedTitle}
+            isRootPage={location.pathname === '/admin'}
+            collapsed={collapsed}
+            onToggleCollapse={handleToggleCollapse}
+            onOpenMobileMenu={() => setMobileOpen(true)}
+            notifications={notifications}
+          />
 
-          {/* Page content */}
           <main className="adm-main">
             <Outlet />
           </main>

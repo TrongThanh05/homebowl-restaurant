@@ -1,21 +1,94 @@
 // src/admin/components/ConfirmModal.jsx
-export default function ConfirmModal({ title, message, onConfirm, onCancel, loading }) {
+// Hộp thoại xác nhận hành động quan trọng (hỗ trợ Escape, focus, aria)
+
+import { useEffect, useId, useRef } from 'react';
+
+export default function ConfirmModal({
+  title = 'Xác nhận',
+  message,
+  confirmLabel = 'Xác nhận',
+  cancelLabel = 'Hủy',
+  onConfirm,
+  onCancel,
+  loading = false,
+}) {
+  const titleId = useId();
+  const descId = useId();
+  const cancelBtnRef = useRef(null);
+
+  useEffect(() => {
+    cancelBtnRef.current?.focus();
+    function handleEsc(e) {
+      if (e.key === 'Escape' && !loading) onCancel?.();
+    }
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [loading, onCancel]);
+
   return (
-    <div className="adm-modal-backdrop" role="dialog" aria-modal="true">
-      <div className="adm-modal" style={{ maxWidth: 360 }}>
+    <div
+      className="adm-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={descId}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !loading) onCancel?.();
+      }}
+    >
+      <div className="adm-modal" style={{ maxWidth: 420 }}>
         <div className="adm-modal__header">
-          <span className="adm-modal__title">{title || 'Xác nhận'}</span>
-          <button className="adm-modal__close" onClick={onCancel} aria-label="Đóng">×</button>
+          <span id={titleId} className="adm-modal__title">
+            <i
+              className="fas fa-exclamation-triangle mr-2"
+              style={{ color: 'var(--adm-danger)' }}
+              aria-hidden="true"
+            />
+            {title}
+          </span>
+          <button
+            type="button"
+            className="adm-modal__close"
+            onClick={onCancel}
+            disabled={loading}
+            aria-label="Đóng"
+          >
+            ×
+          </button>
         </div>
         <div className="adm-modal__body">
-          <p style={{ margin: 0, fontSize: 14 }}>{message}</p>
+          <p
+            id={descId}
+            className="mb-0"
+            style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--adm-text-muted)' }}
+          >
+            {message}
+          </p>
         </div>
         <div className="adm-modal__footer">
-          <button className="adm-btn adm-btn--outline" onClick={onCancel} disabled={loading}>
-            Hủy
+          <button
+            ref={cancelBtnRef}
+            type="button"
+            className="adm-btn adm-btn--outline"
+            onClick={onCancel}
+            disabled={loading}
+          >
+            {cancelLabel}
           </button>
-          <button className="adm-btn adm-btn--danger" onClick={onConfirm} disabled={loading}>
-            {loading ? 'Đang xử lý...' : 'Xác nhận'}
+          <button
+            type="button"
+            className="adm-btn adm-btn--danger"
+            onClick={onConfirm}
+            disabled={loading}
+          >
+            {loading ? (
+              <>
+                <i className="fas fa-spinner fa-spin mr-1" aria-hidden="true" />
+                Đang xử lý...
+              </>
+            ) : (
+              confirmLabel
+            )}
           </button>
         </div>
       </div>

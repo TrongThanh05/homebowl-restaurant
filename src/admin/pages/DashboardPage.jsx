@@ -1,294 +1,434 @@
 // src/admin/pages/DashboardPage.jsx
+// Trang tổng quan (ADMIN, MANAGER) theo bố cục FoodTown
 
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { getDashboardSummary, getRevenueReport, getTopItems } from '../services/dashboardService.js';
-import Spinner from '../components/Spinner.jsx';
+import { getOrders } from '../services/ordersService.js';
+import { getReservations } from '../services/reservationsService.js';
+import { getLowStock } from '../services/inventoryService.js';
+import StatCard from '../components/StatCard.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
 import AlertBox from '../components/AlertBox.jsx';
+import EmptyState from '../components/EmptyState.jsx';
+import LoadingSpinner from '../components/LoadingSpinner.jsx';
+import RevenueChart from '../components/RevenueChart.jsx';
 
-// Nhãn trạng thái bàn
-const TABLE_STATUS_LABEL = {
-  AVAILABLE: 'Còn trống',
-  OCCUPIED:  'Đang dùng',
-  RESERVED:  'Đã đặt',
-};
+const PERIOD_CONFIG = [
+  { key: 'day', label: '7 ngày', days: 6 },
+  { key: 'week', label: '8 tuần', days: 55 },
+  { key: 'month', label: '6 tháng', days: 179 },
+];
 
-// Format tiền VNĐ
 function formatVND(n) {
   if (n == null) return '—';
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(n);
 }
 
-// Format số đơn giản
 function fmt(n) {
-  return n != null ? n.toLocaleString('vi-VN') : '—';
+  return n != null ? Number(n).toLocaleString('vi-VN') : '—';
 }
 
-// Ngày hôm nay dạng YYYY-MM-DD
-function today() {
+function isoDaysAgo(days) {
+  return new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+}
+
+function todayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
 export default function DashboardPage() {
-  const [summary,   setSummary]   = useState(null);
-  const [revenue,   setRevenue]   = useState([]);
-  const [topItems,  setTopItems]  = useState([]);
-  const [loading,   setLoading]   = useState(true);
-  const [error,     setError]     = useState('');
-  const [refreshAt, setRefreshAt] = useState(0);
+  const navigate = useNavigate();
 
-  useEffect(() => {
-    setLoading(true);
+  const [period, setPeriod] = useState('day');
+  const [summary, setSummary] = useState(null);
+  const [revenue, setRevenue] = useState([]);
+  const [topItems, setTopItems] = useState([]);
+  const [recentOrders, setRecentOrders] = useState([]);
+  const [upcomingReservations, setUpcomingReservations] = useState([]);
+  const [lowStock, setLowStock] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const loadAll = useCallback(async (selectedPeriod, initial = false) => {
+    if (initial) setLoading(true);
+    else setChartLoading(true);
     setError('');
 
-    const t = today();
-    // 7 ngày gần nhất cho báo cáo
-    const from7 = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+    const conf = PERIOD_CONFIG.find((p) => p.key === selectedPeriod) || PERIOD_CONFIG[0];
+    const from = isoDaysAgo(conf.days);
+    const to = todayIso();
+
+    try {
+      const [sumRes, revRes, topRes, ordRes, resvPending, resvConfirmed, lowRes] =
+        await Promise.all([
+          getDashboardSummary(),
+          getRevenueReport({ from, to }),
+          getTopItems({ from, to, limit: 5 }),
+          getOrders({ page: 1, pageSize: 5 }),
+          getReservations({ status: 'PENDING', page: 1, pageSize: 5 }),
+          getReservations({ status: 'CONFIRMED', page: 1, pageSize: 5 }),
+          getLowStock(),
+        ]);
+
+      setSummary(sumRes);
+      setRevenue(Array.isArray(revRes) ? revRes : []);
+      setTopItems(Array.isArray(topRes) ? topRes : []);
+      setRecentOrders(Array.isArray(ordRes?.items) ? ordRes.items : []);
+
+      const mergedResv = [
+        ...(resvPending?.items || []),
+        ...(resvConfirmed?.items || []),
+      ]
+        .sort((a, b) => new Date(a.reserved_at) - new Date(b.reserved_at))
+        .slice(0, 5);
+      setUpcomingReservations(mergedResv);
+      setLowStock(Array.isArray(lowRes) ? lowRes : []);
+    } catch (err) {
+      const msg = err.response?.data?.error?.message || err.message;
+      setError(msg || 'Không tải được dữ liệu dashboard');
+    } finally {
+      setLoading(false);
+      setChartLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const conf = PERIOD_CONFIG.find((p) => p.key === period) || PERIOD_CONFIG[0];
+    const from = isoDaysAgo(conf.days);
+    const to = todayIso();
 
     Promise.all([
       getDashboardSummary(),
-      getRevenueReport({ from: from7, to: t }),
-      getTopItems({ from: from7, to: t, limit: 5 }),
+      getRevenueReport({ from, to }),
+      getTopItems({ from, to, limit: 5 }),
+      getOrders({ page: 1, pageSize: 5 }),
+      getReservations({ status: 'PENDING', page: 1, pageSize: 5 }),
+      getReservations({ status: 'CONFIRMED', page: 1, pageSize: 5 }),
+      getLowStock(),
     ])
-      .then(([s, r, ti]) => {
-        setSummary(s);
-        setRevenue(Array.isArray(r) ? r : []);
-        setTopItems(Array.isArray(ti) ? ti : []);
+      .then(([sumRes, revRes, topRes, ordRes, resvPending, resvConfirmed, lowRes]) => {
+        if (!active) return;
+        setSummary(sumRes);
+        setRevenue(Array.isArray(revRes) ? revRes : []);
+        setTopItems(Array.isArray(topRes) ? topRes : []);
+        setRecentOrders(Array.isArray(ordRes?.items) ? ordRes.items : []);
+        const mergedResv = [
+          ...(resvPending?.items || []),
+          ...(resvConfirmed?.items || []),
+        ]
+          .sort((a, b) => new Date(a.reserved_at) - new Date(b.reserved_at))
+          .slice(0, 5);
+        setUpcomingReservations(mergedResv);
+        setLowStock(Array.isArray(lowRes) ? lowRes : []);
+        setError('');
       })
       .catch((err) => {
+        if (!active) return;
         const msg = err.response?.data?.error?.message || err.message;
         setError(msg || 'Không tải được dữ liệu dashboard');
       })
-      .finally(() => setLoading(false));
-  }, [refreshAt]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
-  if (loading) return <Spinner />;
+    return () => {
+      active = false;
+    };
+  }, [period]);
+
+  if (loading) return <LoadingSpinner />;
+
+  const maxTopRev = Math.max(...topItems.map((i) => Number(i.total_revenue) || 0), 1);
 
   return (
     <div>
       {error && (
-        <div className="adm-mb-4">
+        <div className="mb-3">
           <AlertBox type="error">{error}</AlertBox>
         </div>
       )}
 
-      {/* Refresh */}
-      <div className="adm-flex-between adm-mb-5">
-        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-          Tổng quan hôm nay
-        </h2>
-        <button
-          className="adm-btn adm-btn--outline adm-btn--sm"
-          onClick={() => setRefreshAt(Date.now())}
-        >
-          <i className="fas fa-sync-alt" /> Làm mới
-        </button>
+      {/* Tiêu đề trang */}
+      <div className="adm-page-header">
+        <div className="adm-page-header__left">
+          <h1 className="adm-page-title">Dashboard</h1>
+          <p className="adm-page-subtitle">
+            Tổng quan doanh thu, đơn hàng, đặt bàn và cảnh báo kho hôm nay
+          </p>
+        </div>
+        <div className="adm-page-header__actions">
+          <button
+            type="button"
+            className="adm-btn adm-btn--outline adm-btn--sm"
+            onClick={() => loadAll(period, false)}
+            disabled={chartLoading}
+          >
+            <i className={`fas fa-sync-alt${chartLoading ? ' fa-spin' : ''}`} aria-hidden="true" />
+            Làm mới
+          </button>
+        </div>
       </div>
 
-      {/* Stat cards */}
+      {/* 4 StatCard chính (FoodTown grid) */}
       {summary && (
-        <div className="adm-stats">
-          <StatCard
-            label="Doanh thu hôm nay"
-            value={formatVND(summary.revenue_today)}
-            icon="fas fa-coins"
-            variant="accent"
-          />
-          <StatCard
-            label="Đơn hôm nay"
-            value={fmt(summary.orders_today)}
-            icon="fas fa-receipt"
-          />
-          <StatCard
-            label="Đơn đang phục vụ"
-            value={fmt(summary.active_orders)}
-            icon="fas fa-fire"
-            variant="warn"
-          />
-          <StatCard
-            label="Bàn đang dùng"
-            value={`${fmt(summary.occupied_tables)} / ${fmt(summary.total_tables)}`}
-            icon="fas fa-chair"
-            variant="info"
-          />
-          <StatCard
-            label="Đặt bàn chờ duyệt"
-            value={fmt(summary.pending_reservations)}
-            icon="fas fa-clock"
-            variant={summary.pending_reservations > 0 ? 'warn' : undefined}
-          />
-          <StatCard
-            label="Đặt bàn hôm nay"
-            value={fmt(summary.reservations_today)}
-            icon="fas fa-calendar-day"
-          />
+        <div className="row mb-4">
+          <div className="col-12 col-sm-6 col-xl-3 mb-3 mb-xl-0">
+            <StatCard
+              label="Doanh thu hôm nay"
+              value={formatVND(summary.revenue_today)}
+              sub="Tổng thanh toán ghi nhận hôm nay"
+              icon="fas fa-coins"
+              variant="accent"
+              onClick={() => navigate('/admin/payments')}
+            />
+          </div>
+          <div className="col-12 col-sm-6 col-xl-3 mb-3 mb-xl-0">
+            <StatCard
+              label="Đơn hôm nay"
+              value={fmt(summary.orders_today)}
+              sub={`${fmt(summary.active_orders)} đơn đang phục vụ`}
+              icon="fas fa-receipt"
+              variant="info"
+              onClick={() => navigate('/admin/orders')}
+            />
+          </div>
+          <div className="col-12 col-sm-6 col-xl-3 mb-3 mb-sm-0">
+            <StatCard
+              label="Đặt bàn hôm nay"
+              value={fmt(summary.reservations_today)}
+              sub={`${fmt(summary.pending_reservations)} đơn chờ xác nhận`}
+              icon="fas fa-calendar-check"
+              variant={Number(summary.pending_reservations) > 0 ? 'warn' : 'success'}
+              onClick={() => navigate('/admin/reservations')}
+            />
+          </div>
+          <div className="col-12 col-sm-6 col-xl-3">
+            <StatCard
+              label="Bàn đang trống"
+              value={`${fmt(summary.available_tables)} / ${fmt(summary.total_tables)}`}
+              sub={`${fmt(summary.occupied_tables)} đang dùng · ${fmt(summary.reserved_tables)} đã đặt`}
+              icon="fas fa-chair"
+              variant="success"
+              onClick={() => navigate('/admin/tables')}
+            />
+          </div>
         </div>
       )}
 
-      {/* Two-column section */}
-      <div className="adm-row">
-        {/* Doanh thu 7 ngày */}
-        <div className="adm-col" style={{ minWidth: 280 }}>
-          <div className="adm-card adm-mb-4">
+      {/* Biểu đồ doanh thu & Top món bán chạy */}
+      <div className="row mb-4">
+        <div className="col-12 col-lg-7 mb-4 mb-lg-0">
+          <div className="adm-card h-100">
             <div className="adm-card__header">
-              <span className="adm-card__title">Doanh thu 7 ngày gần nhất</span>
+              <span className="adm-card__title">Biểu đồ doanh thu</span>
+              <div className="adm-filter-tabs" role="tablist" aria-label="Chu kỳ doanh thu">
+                {PERIOD_CONFIG.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={period === p.key}
+                    className={`adm-filter-tab${period === p.key ? ' active' : ''}`}
+                    onClick={() => setPeriod(p.key)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="adm-card__body" style={{ padding: 0 }}>
-              {revenue.length === 0 ? (
-                <EmptyBlock text="Không có dữ liệu doanh thu" />
-              ) : (
-                <RevenueBar rows={revenue} />
-              )}
+            <div className="adm-card__body">
+              <RevenueChart rows={revenue} granularity={period} />
             </div>
           </div>
         </div>
 
-        {/* Top món */}
-        <div className="adm-col" style={{ minWidth: 240 }}>
-          <div className="adm-card adm-mb-4">
+        <div className="col-12 col-lg-5">
+          <div className="adm-card h-100">
             <div className="adm-card__header">
-              <span className="adm-card__title">Top 5 món bán chạy (7 ngày)</span>
+              <span className="adm-card__title">Top món bán chạy</span>
+              <Link to="/admin/reports" className="adm-btn adm-btn--outline adm-btn--sm">
+                Báo cáo chi tiết
+              </Link>
             </div>
-            <div className="adm-card__body" style={{ padding: 0 }}>
+            <div className="adm-card__body">
               {topItems.length === 0 ? (
-                <EmptyBlock text="Chưa có đơn hoàn thành" />
+                <EmptyState
+                  icon="fas fa-utensils"
+                  title="Chưa có dữ liệu món bán"
+                  hint="Dữ liệu tổng hợp từ các đơn đã thanh toán."
+                />
               ) : (
-                <TopItemsTable rows={topItems} />
+                <div>
+                  {topItems.map((item, idx) => {
+                    const pct = Math.round(((Number(item.total_revenue) || 0) / maxTopRev) * 100);
+                    return (
+                      <div key={item.name} className="adm-rev-row">
+                        <div className="adm-rev-row__meta">
+                          <span className="adm-rev-row__label">
+                            <strong className="mr-1" style={{ color: idx < 3 ? 'var(--adm-accent)' : 'inherit' }}>
+                              #{idx + 1}
+                            </strong>
+                            {item.name} ({item.total_qty} phần)
+                          </span>
+                          <span className="adm-rev-row__value">
+                            {formatVND(item.total_revenue)}
+                          </span>
+                        </div>
+                        <div className="adm-rev-row__track">
+                          <div className="adm-rev-row__fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Trạng thái bàn */}
-      {summary && (
-        <div className="adm-card">
-          <div className="adm-card__header">
-            <span className="adm-card__title">Trạng thái bàn</span>
-            <a href="/admin/tables" className="adm-btn adm-btn--outline adm-btn--sm">
-              Xem chi tiết
-            </a>
-          </div>
-          <div className="adm-card__body">
-            <TableStatusBar summary={summary} />
+      {/* 3 danh sách: Đơn gần đây, Đặt bàn sắp tới, Nguyên liệu dưới ngưỡng */}
+      <div className="row">
+        {/* Đơn gần đây */}
+        <div className="col-12 col-lg-4 mb-4 mb-lg-0">
+          <div className="adm-card h-100">
+            <div className="adm-card__header">
+              <span className="adm-card__title">Đơn gần đây</span>
+              <Link to="/admin/orders" className="adm-btn adm-btn--outline adm-btn--sm">
+                Tất cả
+              </Link>
+            </div>
+            {recentOrders.length === 0 ? (
+              <EmptyState icon="fas fa-receipt" title="Chưa có đơn hàng nào" />
+            ) : (
+              <div className="table-responsive">
+                <table className="table adm-table mb-0">
+                  <thead>
+                    <tr>
+                      <th>Đơn</th>
+                      <th>Bàn</th>
+                      <th>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentOrders.map((o) => (
+                      <tr
+                        key={o.id}
+                        className="adm-row-clickable"
+                        onClick={() => navigate(`/admin/orders/${o.id}`)}
+                      >
+                        <td className="adm-fw-700 adm-text-accent">#{o.id}</td>
+                        <td>{o.table_code || `Bàn ${o.table_id}`}</td>
+                        <td>
+                          <StatusBadge status={o.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
-      )}
-    </div>
-  );
-}
 
-// ── Sub-components ─────────────────────────────────────────────
-
-function StatCard({ label, value, icon, variant }) {
-  return (
-    <div className={`adm-stat${variant ? ` adm-stat--${variant}` : ''}`}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <span className="adm-stat__label">{label}</span>
-        <i className={`${icon} adm-text-muted`} style={{ fontSize: 16 }} aria-hidden="true" />
-      </div>
-      <div className="adm-stat__value">{value}</div>
-    </div>
-  );
-}
-
-function EmptyBlock({ text }) {
-  return (
-    <div className="adm-empty" style={{ padding: '32px 24px' }}>
-      <div className="adm-empty__text">{text}</div>
-    </div>
-  );
-}
-
-function RevenueBar({ rows }) {
-  const max = Math.max(...rows.map((r) => Number(r.revenue) || 0), 1);
-  return (
-    <div style={{ padding: '12px 20px' }}>
-      {rows.map((row) => {
-        const pct = Math.round((Number(row.revenue) / max) * 100);
-        const label = new Date(row.date).toLocaleDateString('vi-VN', { weekday: 'short', day: 'numeric', month: 'numeric' });
-        return (
-          <div key={row.date} style={{ marginBottom: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 3 }}>
-              <span style={{ color: 'var(--adm-text-muted)' }}>{label}</span>
-              <span style={{ fontWeight: 600 }}>
-                {new Intl.NumberFormat('vi-VN').format(row.revenue)}đ
-              </span>
+        {/* Đặt bàn sắp tới */}
+        <div className="col-12 col-lg-4 mb-4 mb-lg-0">
+          <div className="adm-card h-100">
+            <div className="adm-card__header">
+              <span className="adm-card__title">Đặt bàn sắp tới</span>
+              <Link to="/admin/reservations" className="adm-btn adm-btn--outline adm-btn--sm">
+                Quản lý
+              </Link>
             </div>
-            <div style={{ background: 'var(--adm-bg)', borderRadius: 4, height: 8, overflow: 'hidden' }}>
-              <div style={{
-                width: `${pct}%`, height: '100%',
-                background: 'var(--adm-accent)', borderRadius: 4,
-                transition: 'width .4s ease',
-              }} />
+            {upcomingReservations.length === 0 ? (
+              <EmptyState icon="fas fa-calendar-check" title="Không có lịch đặt bàn sắp tới" />
+            ) : (
+              <div className="table-responsive">
+                <table className="table adm-table mb-0">
+                  <thead>
+                    <tr>
+                      <th>Khách</th>
+                      <th>Giờ</th>
+                      <th>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {upcomingReservations.map((r) => (
+                      <tr key={r.id}>
+                        <td>
+                          <div className="adm-fw-600">{r.customer_name || 'Khách'}</div>
+                          <div className="adm-avatar-chip__sub">{r.guests} khách</div>
+                        </td>
+                        <td className="adm-nowrap">
+                          {new Date(r.reserved_at).toLocaleString('vi-VN', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td>
+                          <StatusBadge status={r.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Nguyên liệu dưới min_stock */}
+        <div className="col-12 col-lg-4">
+          <div className="adm-card h-100">
+            <div className="adm-card__header">
+              <span className="adm-card__title">Nguyên liệu dưới ngưỡng</span>
+              <Link to="/admin/inventory" className="adm-btn adm-btn--outline adm-btn--sm">
+                Xem kho
+              </Link>
             </div>
+            {lowStock.length === 0 ? (
+              <EmptyState
+                icon="fas fa-check-circle"
+                title="Kho đang ở mức an toàn"
+                hint="Không có nguyên liệu nào dưới min_stock."
+              />
+            ) : (
+              <div className="table-responsive">
+                <table className="table adm-table mb-0">
+                  <thead>
+                    <tr>
+                      <th>Nguyên liệu</th>
+                      <th className="text-right">Tồn / Tối thiểu</th>
+                      <th>Mức</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lowStock.slice(0, 6).map((ing) => {
+                      const cur = Number(ing.current_stock) || 0;
+                      const min = Number(ing.min_stock) || 0;
+                      const statusKey = cur <= 0 ? 'OUT_OF_STOCK' : 'LOW_STOCK';
+                      return (
+                        <tr key={ing.id}>
+                          <td className="adm-fw-600">{ing.name}</td>
+                          <td className="text-right adm-nowrap">
+                            {cur} / {min} {ing.unit}
+                          </td>
+                          <td>
+                            <StatusBadge status={statusKey} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function TopItemsTable({ rows }) {
-  return (
-    <div className="adm-table-wrap">
-      <table className="adm-table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Món ăn</th>
-            <th style={{ textAlign: 'right' }}>SL</th>
-            <th style={{ textAlign: 'right' }}>Doanh thu</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, idx) => (
-            <tr key={r.name}>
-              <td style={{ color: 'var(--adm-text-muted)', fontWeight: 700 }}>{idx + 1}</td>
-              <td style={{ fontWeight: 500 }}>{r.name}</td>
-              <td style={{ textAlign: 'right' }}>{r.total_qty}</td>
-              <td style={{ textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                {new Intl.NumberFormat('vi-VN').format(r.total_revenue)}đ
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function TableStatusBar({ summary }) {
-  const total = summary.total_tables || 1;
-  const segments = [
-    { key: 'occupied',  label: 'Đang dùng',  count: summary.occupied_tables,  color: '#c0392b' },
-    { key: 'reserved',  label: 'Đã đặt',      count: summary.reserved_tables,  color: '#d97706' },
-    { key: 'available', label: 'Còn trống',   count: summary.available_tables, color: '#2d6a4f' },
-  ];
-
-  return (
-    <div>
-      {/* Stacked bar */}
-      <div style={{ display: 'flex', borderRadius: 6, overflow: 'hidden', height: 16, marginBottom: 16 }}>
-        {segments.map((s) => (
-          <div
-            key={s.key}
-            style={{ width: `${Math.round((s.count / total) * 100)}%`, background: s.color }}
-            title={`${s.label}: ${s.count}`}
-          />
-        ))}
-      </div>
-      {/* Legend */}
-      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-        {segments.map((s) => (
-          <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-            <div style={{ width: 10, height: 10, borderRadius: 2, background: s.color }} />
-            <span style={{ color: 'var(--adm-text-muted)' }}>{s.label}</span>
-            <strong>{s.count}</strong>
-          </div>
-        ))}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-          <span style={{ color: 'var(--adm-text-muted)' }}>Tổng</span>
-          <strong>{total}</strong>
         </div>
       </div>
     </div>

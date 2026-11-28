@@ -1,66 +1,114 @@
 // src/admin/pages/ReservationsPage.jsx
-// Danh sách đặt bàn, lọc theo trạng thái, duyệt / hủy / gán bàn
+// Quản lý đặt bàn: lọc theo trạng thái/ngày, xác nhận, gán bàn, hủy, no-show, hoàn tất
 
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getReservations, updateReservation } from '../services/reservationsService.js';
 import { getTables } from '../services/tablesService.js';
-import Spinner from '../components/Spinner.jsx';
+import { formatDateTime } from '../utils/adminFormat.js';
+import DataTable from '../components/DataTable.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
+import FormModal from '../components/FormModal.jsx';
 import AlertBox from '../components/AlertBox.jsx';
-import Pagination from '../components/Pagination.jsx';
 
-const STATUS_LABEL = {
-  PENDING:   { label: 'Chờ xác nhận',  cls: 'adm-badge--warn'    },
-  CONFIRMED: { label: 'Đã xác nhận',   cls: 'adm-badge--success' },
-  CANCELLED: { label: 'Đã hủy',        cls: 'adm-badge--danger'  },
-  NO_SHOW:   { label: 'Không đến',     cls: 'adm-badge--muted'   },
-  COMPLETED: { label: 'Hoàn thành',    cls: 'adm-badge--accent'  },
-};
-
-const STATUS_OPTS = Object.entries(STATUS_LABEL).map(([v, { label }]) => ({ value: v, label }));
+const FILTER_TABS = [
+  { value: '', label: 'Tất cả' },
+  { value: 'PENDING', label: 'Chờ xác nhận' },
+  { value: 'CONFIRMED', label: 'Đã xác nhận' },
+  { value: 'COMPLETED', label: 'Hoàn tất' },
+  { value: 'NO_SHOW', label: 'Không đến' },
+  { value: 'CANCELLED', label: 'Đã hủy' },
+];
 
 const TRANSITIONS = {
-  PENDING:   ['CONFIRMED', 'CANCELLED'],
+  PENDING: ['CONFIRMED', 'CANCELLED'],
   CONFIRMED: ['COMPLETED', 'NO_SHOW', 'CANCELLED'],
   CANCELLED: [],
-  NO_SHOW:   [],
+  NO_SHOW: [],
   COMPLETED: [],
 };
 
-function fmtDateTime(s) {
-  if (!s) return '—';
-  return new Date(s).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
-}
+const STATUS_OPTION_LABEL = {
+  CONFIRMED: 'Xác nhận (CONFIRMED)',
+  COMPLETED: 'Hoàn tất (COMPLETED)',
+  NO_SHOW: 'Không đến (NO_SHOW)',
+  CANCELLED: 'Hủy đặt bàn (CANCELLED)',
+};
 
 export default function ReservationsPage() {
-  const [data,       setData]       = useState({ items: [], meta: {} });
-  const [tables,     setTables]     = useState([]);
-  const [loading,    setLoading]    = useState(true);
-  const [error,      setError]      = useState('');
-  const [page,       setPage]       = useState(1);
-  const [filterStatus, setFilter]   = useState('');
+  const [data, setData] = useState({ items: [], meta: { total: 0 } });
+  const [tables, setTables] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  // Detail modal
-  const [selected, setSelected]   = useState(null);
-  const [updating, setUpdating]   = useState(false);
-  const [upError,  setUpError]    = useState('');
+  const [page, setPage] = useState(1);
+  const [filterStatus, setFilterStatus] = useState('');
+  const [filterDate, setFilterDate] = useState('');
+  const [search, setSearch] = useState('');
+
+  // Modal xử lý đặt bàn
+  const [selected, setSelected] = useState(null);
   const [newStatus, setNewStatus] = useState('');
-  const [tableId,   setTableId]   = useState('');
+  const [tableId, setTableId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [upError, setUpError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  const fetchList = useCallback(async (targetPage, status) => {
+    return getReservations({
+      page: targetPage,
+      pageSize: 15,
+      ...(status ? { status } : {}),
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([fetchList(page, filterStatus), getTables()])
+      .then(([res, tbls]) => {
+        if (!active) return;
+        setData(res || { items: [], meta: { total: 0 } });
+        setTables(Array.isArray(tbls) ? tbls : []);
+        setError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err.response?.data?.error?.message || err.message || 'Không tải được đặt bàn');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchList, page, filterStatus]);
+
+  async function reload() {
+    setLoading(true);
+    setError('');
     try {
-      const [res, tbls] = await Promise.all([
-        getReservations({ page, pageSize: 15, ...(filterStatus ? { status: filterStatus } : {}) }),
-        getTables(),
-      ]);
-      setData(res);
+      const [res, tbls] = await Promise.all([fetchList(page, filterStatus), getTables()]);
+      setData(res || { items: [], meta: { total: 0 } });
       setTables(Array.isArray(tbls) ? tbls : []);
-    } catch (e) {
-      setError(e.response?.data?.error?.message || e.message);
-    } finally { setLoading(false); }
-  }, [page, filterStatus]);
+    } catch (err) {
+      setError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
-  useEffect(() => { load(); }, [load]);
+  const visibleRows = useMemo(() => {
+    return (data.items || []).filter((r) => {
+      if (filterDate) {
+        const d = r.reserved_at ? new Date(r.reserved_at).toISOString().slice(0, 10) : '';
+        if (d !== filterDate) return false;
+      }
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        const hay = `${r.customer_name || r.full_name || ''} ${r.customer_phone || r.phone || ''} ${r.table_code || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [data.items, filterDate, search]);
 
   function openDetail(r) {
     setSelected(r);
@@ -69,157 +117,251 @@ export default function ReservationsPage() {
     setUpError('');
   }
 
-  async function handleUpdate() {
-    if (!newStatus && !tableId) return;
-    setUpdating(true); setUpError('');
+  async function handleSave(e) {
+    e.preventDefault();
+    if (!selected) return;
+    if (!newStatus && tableId === String(selected.table_id || '')) {
+      setUpError('Vui lòng chọn trạng thái mới hoặc bàn để cập nhật');
+      return;
+    }
+
+    setSaving(true);
+    setUpError('');
     try {
       const patch = {};
       if (newStatus) patch.status = newStatus;
-      if (tableId)   patch.table_id = Number(tableId);
+      if (tableId) patch.table_id = Number(tableId);
       await updateReservation(selected.id, patch);
       setSelected(null);
-      load();
-    } catch (e) {
-      setUpError(e.response?.data?.error?.message || e.message);
-    } finally { setUpdating(false); }
+      reload();
+    } catch (err) {
+      setUpError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   const allowedNext = selected ? TRANSITIONS[selected.status] || [] : [];
-  const availTables = tables.filter((t) => ['AVAILABLE', 'RESERVED'].includes(t.status));
+  const assignableTables = tables.filter((t) => t.status !== 'OUT_OF_SERVICE');
+
+  const columns = [
+    {
+      key: 'id',
+      label: 'Mã',
+      sortable: true,
+      render: (r) => <span className="adm-fw-700 adm-text-accent">#{r.id}</span>,
+    },
+    {
+      key: 'customer_name',
+      label: 'Khách hàng',
+      sortable: true,
+      render: (r) => {
+        const name = r.customer_name || r.full_name || '—';
+        return (
+          <div className="adm-avatar-chip">
+            <div className="adm-avatar" aria-hidden="true">
+              {name.charAt(0).toUpperCase()}
+            </div>
+            <div>
+              <div className="adm-fw-600">{name}</div>
+              <div className="adm-avatar-chip__sub">{r.customer_phone || r.phone || '—'}</div>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'reserved_at',
+      label: 'Thời gian đặt',
+      sortable: true,
+      render: (r) => <span className="adm-nowrap">{formatDateTime(r.reserved_at)}</span>,
+    },
+    {
+      key: 'guests',
+      label: 'Số khách',
+      align: 'center',
+      sortable: true,
+      render: (r) => <span className="adm-fw-600">{r.guests}</span>,
+    },
+    {
+      key: 'table_code',
+      label: 'Bàn gán',
+      render: (r) => r.table_code || <span className="adm-text-muted">Chưa gán</span>,
+    },
+    {
+      key: 'status',
+      label: 'Trạng thái',
+      sortable: true,
+      render: (r) => <StatusBadge status={r.status} />,
+    },
+    {
+      key: 'actions',
+      label: 'Thao tác',
+      align: 'right',
+      searchable: false,
+      render: (r) => (
+        <button
+          type="button"
+          className="adm-btn adm-btn--outline adm-btn--sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            openDetail(r);
+          }}
+        >
+          <i className="fas fa-sliders-h" aria-hidden="true" /> Xử lý
+        </button>
+      ),
+    },
+  ];
 
   return (
     <div>
-      {error && <AlertBox type="error">{error}</AlertBox>}
-
-      <div className="adm-card">
-        {/* Toolbar */}
-        <div className="adm-card__header">
-          <span className="adm-card__title">Đặt bàn ({data.meta?.total ?? 0})</span>
-          <select className="adm-select" style={{ maxWidth: 180 }}
-            value={filterStatus} onChange={(e) => { setFilter(e.target.value); setPage(1); }}>
-            <option value="">Tất cả trạng thái</option>
-            {STATUS_OPTS.map(({ value, label }) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
+      <div className="adm-page-header">
+        <div className="adm-page-header__left">
+          <h1 className="adm-page-title">Đặt bàn</h1>
+          <p className="adm-page-subtitle">
+            Xác nhận đặt bàn, gán bàn trống và theo dõi trạng thái khách đến
+          </p>
         </div>
-
-        {loading ? <Spinner /> : (
-          <>
-            <div className="adm-table-wrap">
-              <table className="adm-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Khách hàng</th>
-                    <th>Điện thoại</th>
-                    <th>Thời gian đặt</th>
-                    <th style={{ textAlign: 'center' }}>Khách</th>
-                    <th>Bàn</th>
-                    <th>Trạng thái</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.length === 0 ? (
-                    <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--adm-text-muted)' }}>Không có đặt bàn nào</td></tr>
-                  ) : data.items.map((r) => {
-                    const s = STATUS_LABEL[r.status] || { label: r.status, cls: 'adm-badge--muted' };
-                    return (
-                      <tr key={r.id}>
-                        <td className="adm-text-muted">#{r.id}</td>
-                        <td style={{ fontWeight: 500 }}>{r.full_name || r.customer_name || '—'}</td>
-                        <td>{r.phone || '—'}</td>
-                        <td style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(r.reserved_at)}</td>
-                        <td style={{ textAlign: 'center' }}>{r.guests}</td>
-                        <td>{r.table_code || <span className="adm-text-muted">Chưa gán</span>}</td>
-                        <td><span className={`adm-badge ${s.cls}`}>{s.label}</span></td>
-                        <td>
-                          <button className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => openDetail(r)}>
-                            Chi tiết
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <Pagination page={page} total={data.meta?.total ?? 0} pageSize={15} onChange={setPage} />
-          </>
-        )}
+        <div className="adm-page-header__actions">
+          <button
+            type="button"
+            className="adm-btn adm-btn--outline adm-btn--sm"
+            onClick={reload}
+            disabled={loading}
+          >
+            <i className={`fas fa-sync-alt${loading ? ' fa-spin' : ''}`} aria-hidden="true" />
+            Làm mới
+          </button>
+        </div>
       </div>
 
-      {/* Detail / update modal */}
+      <DataTable
+        columns={columns}
+        rows={visibleRows}
+        loading={loading}
+        error={error}
+        filterTabs={FILTER_TABS}
+        activeTab={filterStatus}
+        onTabChange={(val) => {
+          setLoading(true);
+          setFilterStatus(val);
+          setPage(1);
+        }}
+        searchable
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Tìm khách, SĐT, bàn..."
+        toolbarExtra={
+          <input
+            type="date"
+            className="adm-input"
+            style={{ width: 160 }}
+            aria-label="Lọc theo ngày đặt bàn"
+            title="Lọc ngày trên trang hiện tại (lọc SQL theo ngày: cần backend)"
+            value={filterDate}
+            onChange={(e) => setFilterDate(e.target.value)}
+          />
+        }
+        page={page}
+        pageSize={15}
+        total={data.meta?.total ?? 0}
+        onPageChange={(nextPage) => {
+          setLoading(true);
+          setPage(nextPage);
+        }}
+        onRowClick={openDetail}
+        emptyIcon="fas fa-calendar-times"
+        emptyTitle="Chưa có lịch đặt bàn phù hợp"
+      />
+
       {selected && (
-        <div className="adm-modal-backdrop">
-          <div className="adm-modal" style={{ maxWidth: 500 }}>
-            <div className="adm-modal__header">
-              <span className="adm-modal__title">Đặt bàn #{selected.id}</span>
-              <button className="adm-modal__close" onClick={() => setSelected(null)}>×</button>
-            </div>
-            <div className="adm-modal__body">
-              {upError && <AlertBox type="error">{upError}</AlertBox>}
+        <FormModal
+          title={`Xử lý đặt bàn #${selected.id}`}
+          onClose={() => setSelected(null)}
+          onSubmit={handleSave}
+          submitLabel="Lưu thay đổi"
+          loading={saving}
+          maxWidth={500}
+        >
+          {upError && <AlertBox type="error">{upError}</AlertBox>}
 
-              {/* Info */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px', marginBottom: 20, fontSize: 13 }}>
-                {[
-                  ['Khách hàng', selected.full_name || selected.customer_name],
-                  ['Điện thoại', selected.phone],
-                  ['Email',      selected.email],
-                  ['Thời gian',  fmtDateTime(selected.reserved_at)],
-                  ['Số khách',   selected.guests],
-                  ['Ghi chú',    selected.note || '—'],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <div style={{ color: 'var(--adm-text-muted)', fontSize: 11, fontWeight: 600 }}>{k}</div>
-                    <div>{v || '—'}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Current status badge */}
-              <div className="adm-mb-4">
-                <span className="adm-label" style={{ display: 'inline' }}>Trạng thái hiện tại: </span>
-                <span className={`adm-badge ${STATUS_LABEL[selected.status]?.cls}`}>
-                  {STATUS_LABEL[selected.status]?.label}
-                </span>
-              </div>
-
-              {allowedNext.length > 0 && (
-                <div className="adm-form-group">
-                  <label className="adm-label">Chuyển sang trạng thái</label>
-                  <select className="adm-select" value={newStatus} onChange={(e) => setNewStatus(e.target.value)} disabled={updating}>
-                    <option value="">— Giữ nguyên —</option>
-                    {allowedNext.map((s) => (
-                      <option key={s} value={s}>{STATUS_LABEL[s]?.label || s}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div className="adm-form-group">
-                <label className="adm-label">Gán bàn</label>
-                <select className="adm-select" value={tableId} onChange={(e) => setTableId(e.target.value)} disabled={updating}>
-                  <option value="">— Chưa gán —</option>
-                  {availTables.map((t) => (
-                    <option key={t.id} value={t.id}>{t.code}{t.area ? ` (${t.area})` : ''} — {t.capacity} chỗ</option>
-                  ))}
-                </select>
+          <div className="adm-info-grid mb-3">
+            <div>
+              <div className="adm-info-item__label">Khách hàng</div>
+              <div className="adm-info-item__value">
+                {selected.customer_name || selected.full_name || '—'}
               </div>
             </div>
-            <div className="adm-modal__footer">
-              <button className="adm-btn adm-btn--outline" onClick={() => setSelected(null)} disabled={updating}>Đóng</button>
-              <button
-                className="adm-btn adm-btn--primary"
-                onClick={handleUpdate}
-                disabled={updating || (!newStatus && !tableId)}
-              >
-                {updating ? 'Đang lưu...' : 'Lưu thay đổi'}
-              </button>
+            <div>
+              <div className="adm-info-item__label">Điện thoại</div>
+              <div className="adm-info-item__value">
+                {selected.customer_phone || selected.phone || '—'}
+              </div>
+            </div>
+            <div>
+              <div className="adm-info-item__label">Thời gian đặt</div>
+              <div className="adm-info-item__value">{formatDateTime(selected.reserved_at)}</div>
+            </div>
+            <div>
+              <div className="adm-info-item__label">Số khách & Trạng thái</div>
+              <div className="adm-info-item__value d-flex align-items-center adm-gap-2">
+                <span>{selected.guests} người</span>
+                <StatusBadge status={selected.status} />
+              </div>
             </div>
           </div>
-        </div>
+
+          {selected.note && (
+            <div className="adm-alert adm-alert--info mb-3">
+              <span>
+                <strong>Ghi chú:</strong> {selected.note}
+              </span>
+            </div>
+          )}
+
+          {allowedNext.length > 0 && (
+            <div className="adm-form-group">
+              <label htmlFor="resv-next-status" className="adm-label">
+                Chuyển trạng thái
+              </label>
+              <select
+                id="resv-next-status"
+                className="adm-select"
+                value={newStatus}
+                onChange={(e) => setNewStatus(e.target.value)}
+                disabled={saving}
+              >
+                <option value="">— Giữ nguyên ({selected.status}) —</option>
+                {allowedNext.map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_OPTION_LABEL[s] || s}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="adm-form-group mb-0">
+            <label htmlFor="resv-table-id" className="adm-label">
+              Gán bàn phục vụ
+            </label>
+            <select
+              id="resv-table-id"
+              className="adm-select"
+              value={tableId}
+              onChange={(e) => setTableId(e.target.value)}
+              disabled={saving}
+            >
+              <option value="">— Chưa gán bàn —</option>
+              {assignableTables.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.code} {t.area ? `(${t.area})` : ''} — {t.capacity} chỗ ({t.status})
+                </option>
+              ))}
+            </select>
+          </div>
+        </FormModal>
       )}
     </div>
   );

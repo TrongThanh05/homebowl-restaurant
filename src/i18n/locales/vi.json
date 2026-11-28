@@ -190,5 +190,24 @@
   "reservations.status.NO_SHOW": "Không đến",
   "reservations.status.COMPLETED": "Đã hoàn tất",
   "reservations.qty": "x{qty}",
-  "reservations.page": "Trang {page} / {total}"
+  "reservations.page": "Trang {page} / {total}",
+
+  "admin.nav.section.main": "Tổng quan",
+  "admin.nav.section.restaurant": "Nhà hàng",
+  "admin.nav.section.system": "Quản trị & Nội dung",
+  "admin.nav.dashboard": "Dashboard",
+  "admin.nav.orders": "Đơn hàng",
+  "admin.nav.kitchen": "Bếp (KDS)",
+  "admin.nav.tables": "Sơ đồ bàn",
+  "admin.nav.reservations": "Đặt bàn",
+  "admin.nav.payments": "Thanh toán",
+  "admin.nav.menuCategories": "Danh mục món",
+  "admin.nav.menuItems": "Thực đơn món",
+  "admin.nav.inventory": "Kho nguyên liệu",
+  "admin.nav.customers": "Khách hàng & Đánh giá",
+  "admin.nav.employees": "Nhân viên",
+  "admin.nav.users": "Tài khoản & Role",
+  "admin.nav.cms": "Nội dung website",
+  "admin.nav.reports": "Báo cáo",
+  "admin.nav.profile": "Hồ sơ & Cài đặt"
 }

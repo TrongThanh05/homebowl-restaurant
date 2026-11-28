@@ -1,274 +1,549 @@
 // src/admin/pages/TablesPage.jsx
-// Quản lý bàn: danh sách, lọc theo trạng thái/khu vực, thêm/sửa, đổi trạng thái
+// Sơ đồ bàn (lưới thẻ theo khu vực + danh sách), bấm bàn để xem/tạo đơn hoặc đổi trạng thái
 
-import { useState, useEffect, useCallback } from 'react';
-import { getTables, createTable, updateTable, updateTableStatus } from '../services/tablesService.js';
-import Spinner from '../components/Spinner.jsx';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/useAuth.js';
+import {
+  createTable,
+  getTables,
+  updateTable,
+  updateTableStatus,
+} from '../services/tablesService.js';
+import { createOrder, getOrders } from '../services/ordersService.js';
+import StatCard from '../components/StatCard.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
+import FormModal from '../components/FormModal.jsx';
 import AlertBox from '../components/AlertBox.jsx';
-import ConfirmModal from '../components/ConfirmModal.jsx';
+import LoadingSpinner from '../components/LoadingSpinner.jsx';
+import EmptyState from '../components/EmptyState.jsx';
 
-const STATUS_LABEL = {
-  AVAILABLE:      { label: 'Còn trống',       cls: 'adm-badge--success' },
-  OCCUPIED:       { label: 'Đang sử dụng',    cls: 'adm-badge--danger'  },
-  RESERVED:       { label: 'Đã đặt',           cls: 'adm-badge--warn'    },
-  OUT_OF_SERVICE: { label: 'Ngừng sử dụng',   cls: 'adm-badge--muted'   },
+const STATUS_META = {
+  AVAILABLE: { label: 'Còn trống', variant: 'success', icon: 'fas fa-check-circle' },
+  OCCUPIED: { label: 'Đang dùng', variant: 'danger', icon: 'fas fa-utensils' },
+  RESERVED: { label: 'Đã đặt', variant: 'warn', icon: 'fas fa-bookmark' },
+  OUT_OF_SERVICE: { label: 'Ngưng phục vụ', variant: 'muted', icon: 'fas fa-ban' },
 };
-
-const STATUS_OPTIONS = Object.entries(STATUS_LABEL).map(([v, { label }]) => ({ value: v, label }));
-
-const AREA_DISPLAY = { 'Tầng 1': 'Tầng 1', 'Tầng 2': 'Tầng 2', 'Sân vườn': 'Sân vườn' };
 
 const EMPTY_FORM = { code: '', area: '', capacity: '' };
 
 export default function TablesPage() {
-  const [tables,      setTables]      = useState([]);
-  const [loading,     setLoading]     = useState(true);
-  const [error,       setError]       = useState('');
-  const [filterStatus, setFilter]     = useState('');
-  const [filterArea,   setFilterArea] = useState('');
-  const [search,       setSearch]     = useState('');
+  const { user } = useAuth();
+  const navigate = useNavigate();
 
-  // Form
-  const [modal,       setModal]       = useState(null); // null | 'create' | 'edit' | 'status'
-  const [editing,     setEditing]     = useState(null);
-  const [form,        setForm]        = useState(EMPTY_FORM);
-  const [formErrors,  setFormErrors]  = useState({});
-  const [saving,      setSaving]      = useState(false);
-  const [formError,   setFormError]   = useState('');
+  const [tables, setTables] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [viewMode, setViewMode] = useState('map');
+  const [filterStatus, setFilterStatus] = useState('');
+  const [filterArea, setFilterArea] = useState('');
+  const [search, setSearch] = useState('');
 
-  // Status change
-  const [statusTarget, setStatusTarget] = useState(null);
-  const [newStatus,    setNewStatus]    = useState('');
+  // CRUD Modal (MANAGER/ADMIN)
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formErrors, setFormErrors] = useState({});
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  // Table action drawer/modal when clicking a table
+  const [selectedTable, setSelectedTable] = useState(null);
+  const [activeOrder, setActiveOrder] = useState(null);
+  const [tableActionLoading, setTableActionLoading] = useState(false);
+  const [tableActionError, setTableActionError] = useState('');
+  const [nextStatus, setNextStatus] = useState('');
+
+  const canManageTables = ['ADMIN', 'MANAGER'].includes(user?.roleName);
+  const canOperateOrder = ['ADMIN', 'MANAGER', 'WAITER'].includes(user?.roleName);
+
+  const reload = useCallback(async () => {
+    setError('');
     try {
-      const data = await getTables();
-      setTables(Array.isArray(data) ? data : []);
-    } catch (e) {
-      setError(e.response?.data?.error?.message || e.message);
-    } finally { setLoading(false); }
+      const res = await getTables();
+      setTables(Array.isArray(res) ? res : []);
+    } catch (err) {
+      setError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    getTables()
+      .then((res) => {
+        if (active) {
+          setTables(Array.isArray(res) ? res : []);
+          setError('');
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.response?.data?.error?.message || err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  // Lọc client-side (danh sách thường < 100 bàn)
-  const filtered = tables.filter((t) => {
-    if (filterStatus && t.status !== filterStatus) return false;
-    if (filterArea   && t.area   !== filterArea)   return false;
-    if (search && !`${t.code} ${t.area || ''}`.toLowerCase().includes(search.toLowerCase())) return false;
-    return true;
-  });
+  const areas = useMemo(
+    () => [...new Set(tables.map((t) => t.area || 'Khu vực chung'))],
+    [tables],
+  );
 
-  const areas = [...new Set(tables.map((t) => t.area).filter(Boolean))];
-
-  // ── Form helpers ──
-  function openCreate() {
-    setEditing(null); setForm(EMPTY_FORM);
-    setFormErrors({}); setFormError('');
-    setModal('form');
-  }
-  function openEdit(t) {
-    setEditing(t);
-    setForm({ code: t.code, area: t.area || '', capacity: String(t.capacity) });
-    setFormErrors({}); setFormError('');
-    setModal('form');
-  }
-  function openStatus(t) {
-    setStatusTarget(t); setNewStatus(t.status);
-    setFormError(''); setModal('status');
-  }
-
-  function validate() {
-    const e = {};
-    if (!form.code.trim())          e.code     = 'Mã bàn là bắt buộc';
-    if (!form.capacity || Number(form.capacity) <= 0) e.capacity = 'Sức chứa phải lớn hơn 0';
-    setFormErrors(e);
-    return !Object.keys(e).length;
-  }
-
-  async function handleSave() {
-    if (!validate()) return;
-    setSaving(true); setFormError('');
-    try {
-      if (editing) {
-        await updateTable(editing.id, { code: form.code.trim(), area: form.area.trim() || null, capacity: Number(form.capacity) });
-      } else {
-        await createTable({ code: form.code.trim(), area: form.area.trim() || null, capacity: Number(form.capacity) });
+  const filteredTables = useMemo(() => {
+    return tables.filter((t) => {
+      if (filterStatus && t.status !== filterStatus) return false;
+      const areaLabel = t.area || 'Khu vực chung';
+      if (filterArea && areaLabel !== filterArea) return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        if (!`${t.code} ${areaLabel}`.toLowerCase().includes(q)) return false;
       }
-      setModal(null);
-      load();
-    } catch (e) {
-      setFormError(e.response?.data?.error?.message || e.message);
-    } finally { setSaving(false); }
-  }
+      return true;
+    });
+  }, [tables, filterStatus, filterArea, search]);
 
-  async function handleStatusChange() {
-    setSaving(true); setFormError('');
+  const groupedByArea = useMemo(() => {
+    const groups = new Map();
+    for (const t of filteredTables) {
+      const areaName = t.area || 'Khu vực chung';
+      const list = groups.get(areaName) || [];
+      list.push(t);
+      groups.set(areaName, list);
+    }
+    return Array.from(groups.entries());
+  }, [filteredTables]);
+
+  async function openTablePanel(table) {
+    setSelectedTable(table);
+    setNextStatus(table.status);
+    setActiveOrder(null);
+    setTableActionError('');
+    setTableActionLoading(true);
+
     try {
-      await updateTableStatus(statusTarget.id, newStatus);
-      setModal(null);
-      load();
-    } catch (e) {
-      setFormError(e.response?.data?.error?.message || e.message);
-    } finally { setSaving(false); }
+      const [openRes, servingRes] = await Promise.all([
+        getOrders({ tableId: table.id, status: 'OPEN', page: 1, pageSize: 1 }),
+        getOrders({ tableId: table.id, status: 'SERVING', page: 1, pageSize: 1 }),
+      ]);
+      const found = openRes?.items?.[0] || servingRes?.items?.[0] || null;
+      setActiveOrder(found);
+    } catch {
+      setActiveOrder(null);
+    } finally {
+      setTableActionLoading(false);
+    }
   }
 
-  // Stats summary
-  const counts = STATUS_OPTIONS.reduce((acc, { value }) => {
-    acc[value] = tables.filter((t) => t.status === value).length;
-    return acc;
-  }, {});
+  async function handleStatusSubmit(e) {
+    e.preventDefault();
+    if (!selectedTable || nextStatus === selectedTable.status) return;
+    setTableActionLoading(true);
+    setTableActionError('');
+    try {
+      await updateTableStatus(selectedTable.id, nextStatus);
+      setSelectedTable(null);
+      reload();
+    } catch (err) {
+      setTableActionError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setTableActionLoading(false);
+    }
+  }
+
+  async function handleCreateTableOrder() {
+    if (!selectedTable) return;
+    setTableActionLoading(true);
+    setTableActionError('');
+    try {
+      const created = await createOrder({ table_id: selectedTable.id });
+      setSelectedTable(null);
+      if (created?.id) navigate(`/admin/orders/${created.id}`);
+      else reload();
+    } catch (err) {
+      setTableActionError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setTableActionLoading(false);
+    }
+  }
+
+  function openCreateModal() {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setFormErrors({});
+    setFormError('');
+    setFormOpen(true);
+  }
+
+  function openEditModal(table) {
+    setEditing(table);
+    setForm({
+      code: table.code,
+      area: table.area || '',
+      capacity: String(table.capacity),
+    });
+    setFormErrors({});
+    setFormError('');
+    setFormOpen(true);
+  }
+
+  async function handleSaveTable(e) {
+    e.preventDefault();
+    const errs = {};
+    if (!form.code.trim()) errs.code = 'Mã bàn là bắt buộc';
+    if (!form.capacity || Number(form.capacity) <= 0) errs.capacity = 'Sức chứa phải lớn hơn 0';
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSaving(true);
+    setFormError('');
+    try {
+      const payload = {
+        code: form.code.trim(),
+        area: form.area.trim() || null,
+        capacity: Number(form.capacity),
+      };
+      if (editing) await updateTable(editing.id, payload);
+      else await createTable(payload);
+      setFormOpen(false);
+      reload();
+    } catch (err) {
+      setFormError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div>
-      {/* Stat strip */}
-      <div className="adm-stats adm-mb-5" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-        {STATUS_OPTIONS.map(({ value, label }) => (
-          <button
-            key={value}
-            onClick={() => setFilter(filterStatus === value ? '' : value)}
-            className={`adm-stat${filterStatus === value ? ' adm-stat--accent' : ''}`}
-            style={{ cursor: 'pointer', textAlign: 'left', border: filterStatus === value ? '2px solid var(--adm-accent)' : undefined }}
-          >
-            <span className="adm-stat__label">{label}</span>
-            <span className="adm-stat__value">{counts[value] ?? 0}</span>
-          </button>
-        ))}
+      <div className="adm-page-header">
+        <div className="adm-page-header__left">
+          <h1 className="adm-page-title">Sơ đồ bàn</h1>
+          <p className="adm-page-subtitle">
+            Bấm vào bàn để xem đơn đang phục vụ, tạo đơn mới hoặc đổi trạng thái
+          </p>
+        </div>
+        <div className="adm-page-header__actions">
+          <div className="adm-lang-switch mr-1" role="group" aria-label="Chế độ xem bàn">
+            <button
+              type="button"
+              className={`adm-lang-btn${viewMode === 'map' ? ' active' : ''}`}
+              onClick={() => setViewMode('map')}
+            >
+              Sơ đồ thẻ
+            </button>
+            <button
+              type="button"
+              className={`adm-lang-btn${viewMode === 'list' ? ' active' : ''}`}
+              onClick={() => setViewMode('list')}
+            >
+              Danh sách
+            </button>
+          </div>
+          {canManageTables && (
+            <button type="button" className="adm-btn adm-btn--primary" onClick={openCreateModal}>
+              <i className="fas fa-plus" aria-hidden="true" /> Thêm bàn
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Stat cards trạng thái bàn */}
+      <div className="row mb-4">
+        {Object.entries(STATUS_META).map(([statusKey, meta]) => {
+          const count = tables.filter((t) => t.status === statusKey).length;
+          return (
+            <div key={statusKey} className="col-6 col-xl-3 mb-3 mb-xl-0">
+              <StatCard
+                label={meta.label}
+                value={count}
+                icon={meta.icon}
+                variant={meta.variant === 'muted' ? 'info' : meta.variant}
+                sub={filterStatus === statusKey ? 'Đang lọc theo trạng thái này' : 'Bấm để lọc'}
+                onClick={() =>
+                  setFilterStatus((prev) => (prev === statusKey ? '' : statusKey))
+                }
+              />
+            </div>
+          );
+        })}
       </div>
 
       {error && <AlertBox type="error">{error}</AlertBox>}
 
-      <div className="adm-card">
-        {/* Toolbar */}
-        <div className="adm-card__header" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <span className="adm-card__title">Danh sách bàn ({filtered.length})</span>
-          <div className="adm-flex" style={{ gap: 8, flexWrap: 'wrap', flex: 1, justifyContent: 'flex-end' }}>
-            <input
-              className="adm-input" style={{ maxWidth: 160 }}
-              placeholder="Tìm mã bàn..."
-              value={search} onChange={(e) => setSearch(e.target.value)}
-            />
-            <select className="adm-select" style={{ maxWidth: 140 }} value={filterArea} onChange={(e) => setFilterArea(e.target.value)}>
+      {/* Toolbar tìm kiếm & khu vực */}
+      <div className="adm-card mb-4">
+        <div className="adm-card__header">
+          <span className="adm-card__title">Khu vực & Bộ lọc ({filteredTables.length} bàn)</span>
+          <div className="d-flex align-items-center flex-wrap adm-gap-2 ml-auto">
+            <div className="adm-search-wrap">
+              <i className="fas fa-search adm-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                className="adm-input adm-input--search"
+                placeholder="Tìm mã bàn..."
+                aria-label="Tìm mã bàn"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <select
+              className="adm-select"
+              style={{ width: 170 }}
+              aria-label="Lọc theo khu vực"
+              value={filterArea}
+              onChange={(e) => setFilterArea(e.target.value)}
+            >
               <option value="">Tất cả khu vực</option>
-              {areas.map((a) => <option key={a} value={a}>{a}</option>)}
+              {areas.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
             </select>
-            <button className="adm-btn adm-btn--primary" onClick={openCreate}>
-              <i className="fas fa-plus" /> Thêm bàn
-            </button>
           </div>
         </div>
-
-        {loading ? <Spinner /> : (
-          <>
-            <div className="adm-table-wrap">
-              <table className="adm-table">
-                <thead>
-                  <tr>
-                    <th>Mã bàn</th>
-                    <th>Khu vực</th>
-                    <th style={{ textAlign: 'center' }}>Sức chứa</th>
-                    <th>Trạng thái</th>
-                    <th style={{ textAlign: 'right' }}>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.length === 0 ? (
-                    <tr><td colSpan={5} style={{ textAlign: 'center', padding: 32, color: 'var(--adm-text-muted)' }}>Không có bàn nào</td></tr>
-                  ) : filtered.map((t) => {
-                    const s = STATUS_LABEL[t.status] || { label: t.status, cls: 'adm-badge--muted' };
-                    return (
-                      <tr key={t.id}>
-                        <td style={{ fontWeight: 600 }}>{t.code}</td>
-                        <td>{t.area || <span className="adm-text-muted">—</span>}</td>
-                        <td style={{ textAlign: 'center' }}>{t.capacity}</td>
-                        <td><span className={`adm-badge ${s.cls}`}>{s.label}</span></td>
-                        <td style={{ textAlign: 'right' }}>
-                          <button className="adm-btn adm-btn--outline adm-btn--sm adm-btn--icon" title="Đổi trạng thái" onClick={() => openStatus(t)}>
-                            <i className="fas fa-exchange-alt" />
-                          </button>{' '}
-                          <button className="adm-btn adm-btn--outline adm-btn--sm adm-btn--icon" title="Sửa" onClick={() => openEdit(t)}>
-                            <i className="fas fa-pen" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
       </div>
 
-      {/* Form modal: Thêm / Sửa */}
-      {modal === 'form' && (
-        <div className="adm-modal-backdrop">
-          <div className="adm-modal">
-            <div className="adm-modal__header">
-              <span className="adm-modal__title">{editing ? `Sửa bàn ${editing.code}` : 'Thêm bàn mới'}</span>
-              <button className="adm-modal__close" onClick={() => setModal(null)}>×</button>
-            </div>
-            <div className="adm-modal__body">
-              {formError && <AlertBox type="error">{formError}</AlertBox>}
-              <div className="adm-form-group">
-                <label className="adm-label">Mã bàn *</label>
-                <input className={`adm-input${formErrors.code ? ' error' : ''}`}
-                  value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })}
-                  placeholder="A01, VIP-1..." disabled={saving} />
-                {formErrors.code && <div className="adm-error-msg">{formErrors.code}</div>}
+      {loading ? (
+        <LoadingSpinner />
+      ) : filteredTables.length === 0 ? (
+        <div className="adm-card">
+          <EmptyState icon="fas fa-chair" title="Không tìm thấy bàn phù hợp" />
+        </div>
+      ) : viewMode === 'map' ? (
+        <div className="d-flex flex-column adm-gap-3">
+          {groupedByArea.map(([areaName, areaTables]) => (
+            <div key={areaName} className="adm-card mb-3">
+              <div className="adm-card__header">
+                <span className="adm-card__title">
+                  <i className="fas fa-map-marker-alt mr-2 adm-text-accent" aria-hidden="true" />
+                  {areaName}
+                </span>
+                <span className="adm-text-muted">{areaTables.length} bàn</span>
               </div>
-              <div className="adm-form-group">
-                <label className="adm-label">Khu vực</label>
-                <input className="adm-input" value={form.area}
-                  onChange={(e) => setForm({ ...form, area: e.target.value })}
-                  placeholder="Tầng 1, Sân vườn..." disabled={saving} />
-              </div>
-              <div className="adm-form-group">
-                <label className="adm-label">Sức chứa (người) *</label>
-                <input type="number" min="1" className={`adm-input${formErrors.capacity ? ' error' : ''}`}
-                  value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })}
-                  disabled={saving} />
-                {formErrors.capacity && <div className="adm-error-msg">{formErrors.capacity}</div>}
+              <div className="adm-card__body">
+                <div className="row">
+                  {areaTables.map((t) => (
+                    <div key={t.id} className="col-6 col-sm-4 col-md-3 col-xl-2 mb-3">
+                      <button
+                        type="button"
+                        className={`adm-table-tile adm-table-tile--${t.status}`}
+                        onClick={() => openTablePanel(t)}
+                      >
+                        <div className="d-flex justify-content-between align-items-center w-100 mb-2">
+                          <span className="adm-table-tile__code">{t.code}</span>
+                          <span className="adm-avatar-chip__sub">{t.capacity} chỗ</span>
+                        </div>
+                        <StatusBadge status={t.status} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-            <div className="adm-modal__footer">
-              <button className="adm-btn adm-btn--outline" onClick={() => setModal(null)} disabled={saving}>Hủy</button>
-              <button className="adm-btn adm-btn--primary" onClick={handleSave} disabled={saving}>
-                {saving ? 'Đang lưu...' : (editing ? 'Lưu thay đổi' : 'Thêm bàn')}
-              </button>
-            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="adm-card">
+          <div className="table-responsive">
+            <table className="table adm-table mb-0">
+              <thead>
+                <tr>
+                  <th>Mã bàn</th>
+                  <th>Khu vực</th>
+                  <th className="text-center">Sức chứa</th>
+                  <th>Trạng thái</th>
+                  <th className="text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredTables.map((t) => (
+                  <tr key={t.id} className="adm-row-clickable" onClick={() => openTablePanel(t)}>
+                    <td className="adm-fw-700">{t.code}</td>
+                    <td>{t.area || 'Khu vực chung'}</td>
+                    <td className="text-center">{t.capacity} chỗ</td>
+                    <td>
+                      <StatusBadge status={t.status} />
+                    </td>
+                    <td className="text-right">
+                      {canManageTables && (
+                        <button
+                          type="button"
+                          className="adm-btn adm-btn--outline adm-btn--sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditModal(t);
+                          }}
+                        >
+                          <i className="fas fa-pen" aria-hidden="true" /> Sửa
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* Status change modal */}
-      {modal === 'status' && statusTarget && (
-        <div className="adm-modal-backdrop">
-          <div className="adm-modal" style={{ maxWidth: 360 }}>
-            <div className="adm-modal__header">
-              <span className="adm-modal__title">Đổi trạng thái — {statusTarget.code}</span>
-              <button className="adm-modal__close" onClick={() => setModal(null)}>×</button>
+      {/* Modal thao tác khi bấm vào bàn */}
+      {selectedTable && (
+        <FormModal
+          title={`Bàn ${selectedTable.code} — ${selectedTable.area || 'Khu vực chung'}`}
+          onClose={() => setSelectedTable(null)}
+          onSubmit={handleStatusSubmit}
+          submitLabel="Cập nhật trạng thái"
+          loading={tableActionLoading}
+          maxWidth={460}
+        >
+          {tableActionError && <AlertBox type="error">{tableActionError}</AlertBox>}
+
+          <div className="adm-info-grid mb-3">
+            <div>
+              <div className="adm-info-item__label">Sức chứa</div>
+              <div className="adm-info-item__value">{selectedTable.capacity} khách</div>
             </div>
-            <div className="adm-modal__body">
-              {formError && <AlertBox type="error">{formError}</AlertBox>}
-              <div className="adm-form-group">
-                <label className="adm-label">Trạng thái mới</label>
-                <select className="adm-select" value={newStatus} onChange={(e) => setNewStatus(e.target.value)} disabled={saving}>
-                  {STATUS_OPTIONS.map(({ value, label }) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
+            <div>
+              <div className="adm-info-item__label">Trạng thái hiện tại</div>
+              <div className="adm-info-item__value">
+                <StatusBadge status={selectedTable.status} />
               </div>
             </div>
-            <div className="adm-modal__footer">
-              <button className="adm-btn adm-btn--outline" onClick={() => setModal(null)} disabled={saving}>Hủy</button>
-              <button className="adm-btn adm-btn--primary" onClick={handleStatusChange} disabled={saving || newStatus === statusTarget.status}>
-                {saving ? 'Đang lưu...' : 'Cập nhật'}
-              </button>
-            </div>
           </div>
-        </div>
+
+          <div className="adm-alert adm-alert--info mb-3 flex-column">
+            {tableActionLoading ? (
+              <span>Đang kiểm tra đơn hàng tại bàn...</span>
+            ) : activeOrder ? (
+              <div className="d-flex justify-content-between align-items-center w-100">
+                <span>
+                  Đang có đơn <strong>#{activeOrder.id}</strong> ({activeOrder.status})
+                </span>
+                <button
+                  type="button"
+                  className="adm-btn adm-btn--primary adm-btn--sm"
+                  onClick={() => navigate(`/admin/orders/${activeOrder.id}`)}
+                >
+                  Mở chi tiết đơn
+                </button>
+              </div>
+            ) : (
+              <div className="d-flex justify-content-between align-items-center w-100">
+                <span>Chưa có đơn đang mở tại bàn này.</span>
+                {canOperateOrder && selectedTable.status !== 'OUT_OF_SERVICE' && (
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--primary adm-btn--sm"
+                    onClick={handleCreateTableOrder}
+                    disabled={tableActionLoading}
+                  >
+                    + Tạo đơn ngay
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {canOperateOrder && (
+            <div className="adm-form-group mb-2">
+              <label htmlFor="table-status-select" className="adm-label">
+                Đổi trạng thái bàn
+              </label>
+              <select
+                id="table-status-select"
+                className="adm-select"
+                value={nextStatus}
+                onChange={(e) => setNextStatus(e.target.value)}
+                disabled={tableActionLoading}
+              >
+                {Object.entries(STATUS_META).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {canManageTables && (
+            <button
+              type="button"
+              className="adm-btn adm-btn--outline adm-btn--sm mt-1"
+              onClick={() => {
+                const target = selectedTable;
+                setSelectedTable(null);
+                openEditModal(target);
+              }}
+            >
+              <i className="fas fa-pen" aria-hidden="true" /> Chỉnh sửa thông tin bàn
+            </button>
+          )}
+        </FormModal>
+      )}
+
+      {/* Modal thêm/sửa bàn */}
+      {formOpen && (
+        <FormModal
+          title={editing ? `Cập nhật bàn ${editing.code}` : 'Thêm bàn mới'}
+          onClose={() => setFormOpen(false)}
+          onSubmit={handleSaveTable}
+          submitLabel={editing ? 'Lưu thay đổi' : 'Thêm bàn'}
+          loading={saving}
+          maxWidth={440}
+        >
+          {formError && <AlertBox type="error">{formError}</AlertBox>}
+
+          <div className="adm-form-group">
+            <label htmlFor="tbl-code" className="adm-label">
+              Mã bàn *
+            </label>
+            <input
+              id="tbl-code"
+              className={`adm-input${formErrors.code ? ' error' : ''}`}
+              value={form.code}
+              onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
+              placeholder="A01, VIP-1..."
+              disabled={saving}
+            />
+            {formErrors.code && <div className="adm-error-msg">{formErrors.code}</div>}
+          </div>
+
+          <div className="adm-form-group">
+            <label htmlFor="tbl-area" className="adm-label">
+              Khu vực
+            </label>
+            <input
+              id="tbl-area"
+              className="adm-input"
+              value={form.area}
+              onChange={(e) => setForm((f) => ({ ...f, area: e.target.value }))}
+              placeholder="Tầng 1, Sân vườn..."
+              disabled={saving}
+            />
+          </div>
+
+          <div className="adm-form-group mb-0">
+            <label htmlFor="tbl-capacity" className="adm-label">
+              Sức chứa (người) *
+            </label>
+            <input
+              id="tbl-capacity"
+              type="number"
+              min="1"
+              className={`adm-input${formErrors.capacity ? ' error' : ''}`}
+              value={form.capacity}
+              onChange={(e) => setForm((f) => ({ ...f, capacity: e.target.value }))}
+              disabled={saving}
+            />
+            {formErrors.capacity && <div className="adm-error-msg">{formErrors.capacity}</div>}
+          </div>
+        </FormModal>
       )}
     </div>
   );

@@ -49,35 +49,54 @@ export default function ReportsPage() {
   const totalRevenue   = revenue.reduce((s, r) => s + Number(r.revenue || 0), 0);
   const totalOrders    = revenue.reduce((s, r) => s + Number(r.order_count || 0), 0);
   const avgDaily       = revenue.length ? totalRevenue / revenue.length : 0;
-  const maxRevDay      = revenue.length ? Math.max(...revenue.map((r) => Number(r.revenue))) : 1;
+  const maxRevDay      = revenue.length ? Math.max(...revenue.map((r) => Number(r.revenue)), 1) : 1;
 
   return (
     <div>
+      {/* Page header */}
+      <div className="adm-page-header">
+        <div className="adm-page-header__left">
+          <h1 className="adm-page-title">Báo cáo doanh thu</h1>
+          <p className="adm-page-subtitle">Phân tích doanh thu và món ăn bán chạy theo khoảng thời gian</p>
+        </div>
+      </div>
+
       {/* Date range picker */}
       <div className="adm-card adm-mb-5">
         <div className="adm-card__body">
-          <div className="adm-flex" style={{ gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div className="adm-flex" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div className="adm-form-group adm-mb-0">
               <label className="adm-label">Từ ngày</label>
-              <input type="date" className="adm-input" style={{ width: 160 }}
-                value={range.from} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} />
+              <input
+                type="date" className="adm-input" style={{ width: 160 }}
+                value={range.from}
+                onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))}
+              />
             </div>
             <div className="adm-form-group adm-mb-0">
               <label className="adm-label">Đến ngày</label>
-              <input type="date" className="adm-input" style={{ width: 160 }}
-                value={range.to} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} />
+              <input
+                type="date" className="adm-input" style={{ width: 160 }}
+                value={range.to}
+                onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))}
+              />
             </div>
             {/* Quick ranges */}
-            {[
-              { label: '7 ngày', days: 6 },
-              { label: '30 ngày', days: 29 },
-              { label: '90 ngày', days: 89 },
-            ].map(({ label, days }) => (
-              <button key={label} className="adm-btn adm-btn--outline adm-btn--sm"
-                onClick={() => setRange({ from: isoDate(new Date(Date.now() - days * 86400000)), to: isoDate(new Date()) })}>
-                {label}
-              </button>
-            ))}
+            <div className="adm-flex" style={{ gap: 6 }}>
+              {[
+                { label: '7 ngày', days: 6 },
+                { label: '30 ngày', days: 29 },
+                { label: '90 ngày', days: 89 },
+              ].map(({ label, days }) => (
+                <button
+                  key={label}
+                  className="adm-btn adm-btn--outline adm-btn--sm"
+                  onClick={() => setRange({ from: isoDate(new Date(Date.now() - days * 86400000)), to: isoDate(new Date()) })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <button className="adm-btn adm-btn--primary" onClick={fetchReports} disabled={loading}>
               <i className="fas fa-search" /> Xem báo cáo
             </button>
@@ -91,25 +110,34 @@ export default function ReportsPage() {
       {!loading && revenue.length > 0 && (
         <>
           {/* Summary stats */}
-          <div className="adm-stats adm-mb-5" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+          <div className="adm-stats adm-mb-5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
             <div className="adm-stat adm-stat--accent">
-              <span className="adm-stat__label">Tổng doanh thu</span>
-              <span className="adm-stat__value" style={{ fontSize: 22 }}>{fmtVND(totalRevenue)}</span>
+              <div className="adm-stat__header">
+                <span className="adm-stat__label">Tổng doanh thu</span>
+                <div className="adm-stat__icon"><i className="fas fa-coins" /></div>
+              </div>
+              <span className="adm-stat__value" style={{ fontSize: 24 }}>{fmtVND(totalRevenue)}</span>
             </div>
-            <div className="adm-stat">
-              <span className="adm-stat__label">Tổng đơn hàng</span>
-              <span className="adm-stat__value">{totalOrders.toLocaleString('vi-VN')}</span>
+            <div className="adm-stat adm-stat--info">
+              <div className="adm-stat__header">
+                <span className="adm-stat__label">Tổng đơn hàng</span>
+                <div className="adm-stat__icon"><i className="fas fa-receipt" /></div>
+              </div>
+              <span className="adm-stat__value" style={{ fontSize: 24 }}>{totalOrders.toLocaleString('vi-VN')}</span>
             </div>
-            <div className="adm-stat">
-              <span className="adm-stat__label">Doanh thu trung bình / ngày</span>
-              <span className="adm-stat__value" style={{ fontSize: 20 }}>{fmtVND(avgDaily)}</span>
+            <div className="adm-stat adm-stat--success">
+              <div className="adm-stat__header">
+                <span className="adm-stat__label">Trung bình / ngày</span>
+                <div className="adm-stat__icon"><i className="fas fa-chart-line" /></div>
+              </div>
+              <span className="adm-stat__value" style={{ fontSize: 24 }}>{fmtVND(avgDaily)}</span>
             </div>
           </div>
 
-          <div className="adm-row">
+          <div className="adm-row adm-mb-5">
             {/* Revenue chart */}
             <div style={{ flex: 2, minWidth: 280 }}>
-              <div className="adm-card adm-mb-4">
+              <div className="adm-card">
                 <div className="adm-card__header">
                   <span className="adm-card__title">Doanh thu theo ngày</span>
                   <span className="adm-text-muted" style={{ fontSize: 12 }}>{revenue.length} ngày có dữ liệu</span>
@@ -120,14 +148,15 @@ export default function ReportsPage() {
                     const d   = new Date(row.date);
                     const lbl = d.toLocaleDateString('vi-VN', { weekday: 'short', day: 'numeric', month: 'numeric' });
                     return (
-                      <div key={row.date} style={{ marginBottom: 10 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
-                          <span style={{ color: 'var(--adm-text-muted)', minWidth: 80 }}>{lbl}</span>
-                          <span style={{ color: 'var(--adm-text-muted)', fontSize: 11 }}>{row.order_count} đơn</span>
-                          <span style={{ fontWeight: 600 }}>{fmtVND(row.revenue)}</span>
+                      <div key={row.date} className="adm-rev-row">
+                        <div className="adm-rev-row__meta">
+                          <span className="adm-rev-row__label">
+                            {lbl} <span style={{ opacity: .7 }}>({row.order_count} đơn)</span>
+                          </span>
+                          <span className="adm-rev-row__value">{fmtVND(row.revenue)}</span>
                         </div>
-                        <div style={{ background: 'var(--adm-bg)', borderRadius: 4, height: 8 }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: 'var(--adm-accent)', borderRadius: 4 }} />
+                        <div className="adm-rev-row__track">
+                          <div className="adm-rev-row__fill" style={{ width: `${pct}%` }} />
                         </div>
                       </div>
                     );
@@ -137,8 +166,8 @@ export default function ReportsPage() {
             </div>
 
             {/* Top items */}
-            <div style={{ flex: 1, minWidth: 240 }}>
-              <div className="adm-card adm-mb-4">
+            <div style={{ flex: 1, minWidth: 260 }}>
+              <div className="adm-card">
                 <div className="adm-card__header">
                   <span className="adm-card__title">Top 10 món bán chạy</span>
                 </div>
@@ -155,7 +184,7 @@ export default function ReportsPage() {
                     <tbody>
                       {topItems.map((item, i) => (
                         <tr key={item.name}>
-                          <td style={{ color: i < 3 ? 'var(--adm-warn)' : 'var(--adm-text-muted)', fontWeight: 700 }}>
+                          <td style={{ color: i < 3 ? 'var(--adm-accent)' : 'var(--adm-text-muted)', fontWeight: 700, width: 32 }}>
                             {i + 1}
                           </td>
                           <td style={{ fontWeight: 500 }}>{item.name}</td>
@@ -197,7 +226,7 @@ export default function ReportsPage() {
                       <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtVND(row.revenue)}</td>
                     </tr>
                   ))}
-                  <tr style={{ background: 'var(--adm-bg)', fontWeight: 700 }}>
+                  <tr style={{ background: '#fafafa', fontWeight: 700 }}>
                     <td>Tổng cộng</td>
                     <td style={{ textAlign: 'center' }}>{totalOrders}</td>
                     <td style={{ textAlign: 'right', color: 'var(--adm-accent)' }}>{fmtVND(totalRevenue)}</td>
@@ -211,8 +240,8 @@ export default function ReportsPage() {
 
       {!loading && revenue.length === 0 && !error && (
         <div className="adm-card">
-          <div className="adm-empty" style={{ padding: '48px 24px' }}>
-            <div className="adm-empty__icon">📊</div>
+          <div className="adm-empty">
+            <i className="fas fa-chart-bar adm-empty__icon" />
             <div className="adm-empty__text">Không có dữ liệu doanh thu trong khoảng thời gian này</div>
             <div className="adm-empty__hint">Thử thay đổi khoảng ngày hoặc kiểm tra lại dữ liệu thanh toán</div>
           </div>

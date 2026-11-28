@@ -190,5 +190,24 @@
   "reservations.status.NO_SHOW": "No show",
   "reservations.status.COMPLETED": "Completed",
   "reservations.qty": "x{qty}",
-  "reservations.page": "Page {page} of {total}"
+  "reservations.page": "Page {page} of {total}",
+
+  "admin.nav.section.main": "Main",
+  "admin.nav.section.restaurant": "Restaurant",
+  "admin.nav.section.system": "System & Content",
+  "admin.nav.dashboard": "Dashboard",
+  "admin.nav.orders": "Orders",
+  "admin.nav.kitchen": "Kitchen (KDS)",
+  "admin.nav.tables": "Tables",
+  "admin.nav.reservations": "Reservations",
+  "admin.nav.payments": "Payments",
+  "admin.nav.menuCategories": "Categories",
+  "admin.nav.menuItems": "Menu Items",
+  "admin.nav.inventory": "Inventory",
+  "admin.nav.customers": "Customers & Reviews",
+  "admin.nav.employees": "Staff & Employees",
+  "admin.nav.users": "Users & Roles",
+  "admin.nav.cms": "Website CMS",
+  "admin.nav.reports": "Reports",
+  "admin.nav.profile": "Profile & Settings"
 }
