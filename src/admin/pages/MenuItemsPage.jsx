@@ -5,12 +5,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   createMenuItem,
   getCategories,
+  getItemRecipe,
   getItemTranslations,
   getMenuItems,
+  getWebsiteMenuItems,
   setAvailability,
+  setWebsiteMenuSection,
+  updateItemRecipe,
   updateMenuItem,
   upsertItemTranslation,
 } from '../services/menuService.js';
+import { getIngredients } from '../services/inventoryService.js';
+import ImageUploadField from '../components/ImageUploadField.jsx';
 import { formatVND, resolveImage } from '../utils/adminFormat.js';
 import DataTable from '../components/DataTable.jsx';
 import FormModal from '../components/FormModal.jsx';
@@ -53,6 +59,21 @@ export default function MenuItemsPage() {
   const [formErrors, setFormErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Recipe modal
+  const [recipeItem, setRecipeItem] = useState(null);
+  const [ingredientsList, setIngredientsList] = useState([]);
+  const [recipeRows, setRecipeRows] = useState([]);
+  const [recipeSaving, setRecipeSaving] = useState(false);
+  const [recipeError, setRecipeError] = useState('');
+
+  // Website menu sections modal
+  const [webMenuOpen, setWebMenuOpen] = useState(false);
+  const [webSection, setWebSection] = useState('starters');
+  const [webMenuItems, setWebMenuItems] = useState([]);
+  const [webSelectedIds, setWebSelectedIds] = useState([]);
+  const [webSaving, setWebSaving] = useState(false);
+  const [webError, setWebError] = useState('');
 
   const pageSize = 15;
 
@@ -219,6 +240,83 @@ export default function MenuItemsPage() {
     return list.filter((i) => Boolean(i.is_available) === expected);
   }, [data.items, filterAvail]);
 
+  async function openRecipeModal(item) {
+    setRecipeItem(item);
+    setRecipeError('');
+    try {
+      const [rec, ings] = await Promise.all([
+        getItemRecipe(item.id),
+        ingredientsList.length ? Promise.resolve(ingredientsList) : getIngredients(),
+      ]);
+      setIngredientsList(Array.isArray(ings) ? ings : []);
+      setRecipeRows(
+        (rec || []).map((r) => ({
+          ingredient_id: String(r.ingredient_id),
+          quantity: String(r.quantity),
+        }))
+      );
+    } catch (err) {
+      setRecipeError(err.response?.data?.error?.message || err.message);
+    }
+  }
+
+  async function handleRecipeSave(e) {
+    e.preventDefault();
+    if (!recipeItem) return;
+    setRecipeSaving(true);
+    setRecipeError('');
+    try {
+      const payload = recipeRows
+        .filter((r) => r.ingredient_id && Number(r.quantity) > 0)
+        .map((r) => ({
+          ingredient_id: Number(r.ingredient_id),
+          quantity: Number(r.quantity),
+        }));
+      await updateItemRecipe(recipeItem.id, payload);
+      setRecipeItem(null);
+    } catch (err) {
+      setRecipeError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setRecipeSaving(false);
+    }
+  }
+
+  async function openWebMenuModal(initialSection = 'starters') {
+    setWebMenuOpen(true);
+    setWebSection(initialSection);
+    setWebError('');
+    try {
+      const rows = await getWebsiteMenuItems();
+      setWebMenuItems(rows || []);
+      setWebSelectedIds((rows || []).filter((r) => r.section === initialSection).map((r) => r.menu_item_id));
+    } catch (err) {
+      setWebError(err.response?.data?.error?.message || err.message);
+    }
+  }
+
+  function handleChangeWebSection(nextSec) {
+    setWebSection(nextSec);
+    setWebSelectedIds(webMenuItems.filter((r) => r.section === nextSec).map((r) => r.menu_item_id));
+  }
+
+  async function handleSaveWebMenu(e) {
+    e.preventDefault();
+    setWebSaving(true);
+    setWebError('');
+    try {
+      const updated = await setWebsiteMenuSection(
+        webSection,
+        webSelectedIds.map((menuItemId, idx) => ({ menu_item_id: menuItemId, sort_order: idx + 1 }))
+      );
+      setWebMenuItems(updated || []);
+      setWebMenuOpen(false);
+    } catch (err) {
+      setWebError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setWebSaving(false);
+    }
+  }
+
   const columns = [
     {
       key: 'name',
@@ -297,13 +395,22 @@ export default function MenuItemsPage() {
       align: 'right',
       searchable: false,
       render: (item) => (
-        <button
-          type="button"
-          className="adm-btn adm-btn--outline adm-btn--sm"
-          onClick={() => openEdit(item)}
-        >
-          <i className="fas fa-pen" aria-hidden="true" /> Sửa & Dịch
-        </button>
+        <div className="d-flex justify-content-end adm-gap-2">
+          <button
+            type="button"
+            className="adm-btn adm-btn--outline adm-btn--sm"
+            onClick={() => openRecipeModal(item)}
+          >
+            <i className="fas fa-mortar-pestle" aria-hidden="true" /> Công thức
+          </button>
+          <button
+            type="button"
+            className="adm-btn adm-btn--outline adm-btn--sm"
+            onClick={() => openEdit(item)}
+          >
+            <i className="fas fa-pen" aria-hidden="true" /> Sửa & Dịch
+          </button>
+        </div>
       ),
     },
   ];
@@ -318,6 +425,9 @@ export default function MenuItemsPage() {
           </p>
         </div>
         <div className="adm-page-header__actions">
+          <button type="button" className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => openWebMenuModal('starters')}>
+            <i className="fas fa-globe" aria-hidden="true" /> Menu Web
+          </button>
           <button type="button" className="adm-btn adm-btn--primary" onClick={openCreate}>
             <i className="fas fa-plus" aria-hidden="true" /> Thêm món ăn
           </button>
@@ -460,33 +570,13 @@ export default function MenuItemsPage() {
                   />
                 </div>
 
-                <div className="adm-form-group">
-                  <label htmlFor="mi-image-url" className="adm-label">
-                    Đường dẫn ảnh (image_url)
-                  </label>
-                  <input
-                    id="mi-image-url"
-                    className="adm-input"
-                    value={form.image_url}
-                    onChange={(e) => setForm((f) => ({ ...f, image_url: e.target.value }))}
-                    placeholder="/images/our-menu-01.jpg hoặc https://..."
-                    disabled={saving}
-                  />
-                  <small className="form-text text-muted mt-1">
-                    Upload trực tiếp file ảnh món ăn: <strong>cần backend</strong> (hiện nhập URL hoặc đường dẫn tĩnh).
-                  </small>
-                  {form.image_url.trim() && (
-                    <img
-                      src={resolveImage(form.image_url)}
-                      alt="Xem trước"
-                      className="mt-2 rounded border"
-                      style={{ width: 72, height: 72, objectFit: 'cover' }}
-                      onError={(e) => {
-                        e.target.style.display = 'none';
-                      }}
-                    />
-                  )}
-                </div>
+                <ImageUploadField
+                  label="Hình ảnh món ăn"
+                  value={form.image_url}
+                  onChange={(url) => setForm((f) => ({ ...f, image_url: url }))}
+                  disabled={saving}
+                  placeholder="/images/our-menu-01.jpg hoặc tải ảnh..."
+                />
 
                 <div className="form-check">
                   <input
@@ -541,6 +631,127 @@ export default function MenuItemsPage() {
               </>
             }
           />
+        </FormModal>
+      )}
+
+      {recipeItem && (
+        <FormModal
+          title={`Công thức: ${recipeItem.name}`}
+          onClose={() => !recipeSaving && setRecipeItem(null)}
+          onSubmit={handleRecipeSave}
+          submitLabel="Lưu công thức"
+          loading={recipeSaving}
+          maxWidth={560}
+        >
+          {recipeError && <AlertBox type="error">{recipeError}</AlertBox>}
+          <div className="mb-3">
+            {recipeRows.map((row, idx) => (
+              <div key={idx} className="row align-items-center mb-2">
+                <div className="col-6">
+                  <select
+                    className="adm-select"
+                    value={row.ingredient_id}
+                    onChange={(e) => {
+                      const next = [...recipeRows];
+                      next[idx] = { ...next[idx], ingredient_id: e.target.value };
+                      setRecipeRows(next);
+                    }}
+                    disabled={recipeSaving}
+                  >
+                    <option value="">— Chọn nguyên liệu —</option>
+                    {ingredientsList.map((ing) => (
+                      <option key={ing.id} value={ing.id}>
+                        {ing.name} ({ing.unit})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-4">
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0.001"
+                    className="adm-input"
+                    placeholder="Định lượng"
+                    value={row.quantity}
+                    onChange={(e) => {
+                      const next = [...recipeRows];
+                      next[idx] = { ...next[idx], quantity: e.target.value };
+                      setRecipeRows(next);
+                    }}
+                    disabled={recipeSaving}
+                  />
+                </div>
+                <div className="col-2 text-right">
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--outline adm-btn--sm"
+                    onClick={() => setRecipeRows(recipeRows.filter((_, i) => i !== idx))}
+                    disabled={recipeSaving}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="adm-btn adm-btn--outline adm-btn--sm"
+            onClick={() => setRecipeRows([...recipeRows, { ingredient_id: '', quantity: '0.1' }])}
+            disabled={recipeSaving}
+          >
+            <i className="fas fa-plus" aria-hidden="true" /> Thêm nguyên liệu
+          </button>
+        </FormModal>
+      )}
+
+      {webMenuOpen && (
+        <FormModal
+          title="Cấu hình hiển thị Menu Website (website_menu_items)"
+          onClose={() => !webSaving && setWebMenuOpen(false)}
+          onSubmit={handleSaveWebMenu}
+          submitLabel="Lưu khối hiển thị"
+          loading={webSaving}
+          maxWidth={560}
+        >
+          {webError && <AlertBox type="error">{webError}</AlertBox>}
+          <div className="adm-form-group">
+            <label className="adm-label">Khối trang Menu</label>
+            <select
+              className="adm-select"
+              value={webSection}
+              onChange={(e) => handleChangeWebSection(e.target.value)}
+              disabled={webSaving}
+            >
+              <option value="starters">Khai vị (starters)</option>
+              <option value="mains">Món chính (mains)</option>
+              <option value="drinks">Đồ uống (drinks)</option>
+              <option value="desserts">Tráng miệng (desserts)</option>
+              <option value="lunch">Bữa trưa (lunch)</option>
+              <option value="dinner">Bữa tối (dinner)</option>
+            </select>
+          </div>
+          <div style={{ maxHeight: 260, overflowY: 'auto', border: '1px solid var(--adm-border)', borderRadius: 8, padding: 10 }}>
+            {(data.items || []).map((item) => {
+              const checked = webSelectedIds.includes(item.id);
+              return (
+                <label key={item.id} className="d-flex align-items-center adm-gap-2 mb-2" style={{ cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={webSaving}
+                    onChange={(e) => {
+                      if (e.target.checked) setWebSelectedIds([...webSelectedIds, item.id]);
+                      else setWebSelectedIds(webSelectedIds.filter((x) => x !== item.id));
+                    }}
+                  />
+                  <span>{item.name}</span>
+                  <span className="adm-text-muted" style={{ fontSize: 12 }}>({formatVND(item.price)})</span>
+                </label>
+              );
+            })}
+          </div>
         </FormModal>
       )}
     </div>

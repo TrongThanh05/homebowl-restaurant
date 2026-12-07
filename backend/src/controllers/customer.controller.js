@@ -97,3 +97,11 @@ export async function getReservationDetailController(req, res) {
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }
+
+export async function listCustomersController(req, res) {
+  try {
+    const query = Object.fromEntries(new URL('http://x' + req.url).searchParams);
+    const data = await customerService.listCustomers(query);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}

@@ -34,6 +34,7 @@ function formatUser(user) {
     roleName: user.role_name,
     full_name: user.full_name || null,
     avatar: user.avatar || null,
+    must_change_password: Boolean(user.must_change_password),
   };
 }
 
@@ -117,7 +118,38 @@ export function createAuthService(repo = defaultAuthRepo) {
     };
   }
 
-  return { login, register, getMe };
+  async function changePassword(userId, currentPassword, newPassword) {
+    if (typeof currentPassword !== 'string' || !currentPassword) {
+      throw badRequest('Vui lòng nhập mật khẩu hiện tại');
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      throw badRequest('Mật khẩu mới phải có ít nhất 8 ký tự');
+    }
+
+    const user = await repo.findUserById(userId);
+    if (!user) {
+      throw unauthorized('Tài khoản không tồn tại hoặc phiên đã hết hạn');
+    }
+    if (isAccountDisabled(user)) {
+      throw forbidden('Tài khoản đã bị khóa hoặc vô hiệu hóa', 'ACCOUNT_DISABLED');
+    }
+
+    const match = await bcrypt.compare(currentPassword, user.password_hash);
+    if (!match) {
+      throw badRequest('Mật khẩu hiện tại không đúng', 'INVALID_CURRENT_PASSWORD');
+    }
+
+    if (newPassword === currentPassword || (await bcrypt.compare(newPassword, user.password_hash))) {
+      throw badRequest('Mật khẩu mới phải khác mật khẩu hiện tại', 'SAME_PASSWORD');
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10);
+    await repo.updateUserPassword(userId, newHash);
+
+    return { message: 'Đổi mật khẩu thành công' };
+  }
+
+  return { login, register, getMe, changePassword };
 }
 
 const defaultService = createAuthService();
@@ -125,3 +157,4 @@ const defaultService = createAuthService();
 export const login = defaultService.login;
 export const register = defaultService.register;
 export const getMe = defaultService.getMe;
+export const changePassword = defaultService.changePassword;

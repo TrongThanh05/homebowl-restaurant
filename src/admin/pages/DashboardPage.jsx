@@ -386,7 +386,14 @@ export default function DashboardPage() {
         <div className="col-12 col-lg-4">
           <div className="adm-card h-100">
             <div className="adm-card__header">
-              <span className="adm-card__title">Nguyên liệu dưới ngưỡng</span>
+              <span className="adm-card__title">
+                Nguyên liệu dưới ngưỡng
+                {Number(summary?.low_stock_count ?? lowStock.length) > 0 && (
+                  <span className="badge badge-warning ml-2">
+                    {summary?.low_stock_count ?? lowStock.length}
+                  </span>
+                )}
+              </span>
               <Link to="/admin/inventory" className="adm-btn adm-btn--outline adm-btn--sm">
                 Xem kho
               </Link>

@@ -38,6 +38,9 @@ export function sendError(res, err) {
 }
 
 export function readJsonBody(req, maxBytes) {
+  if (req._parsedJsonBody !== undefined) {
+    return Promise.resolve(req._parsedJsonBody);
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let totalSize = 0;
@@ -55,11 +58,13 @@ export function readJsonBody(req, maxBytes) {
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf-8');
       if (!raw) {
-        resolve({});
+        req._parsedJsonBody = {};
+        resolve(req._parsedJsonBody);
         return;
       }
       try {
-        resolve(JSON.parse(raw));
+        req._parsedJsonBody = JSON.parse(raw);
+        resolve(req._parsedJsonBody);
       } catch {
         reject(new HttpError(400, 'JSON không hợp lệ', 'INVALID_JSON'));
       }

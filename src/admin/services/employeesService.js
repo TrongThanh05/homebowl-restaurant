@@ -42,6 +42,11 @@ export async function updateUser(id, body) {
   return res.data?.data;
 }
 
+export async function resetUserPassword(id) {
+  const res = await adminApi.post(`/admin/users/${id}/reset-password`);
+  return res.data?.data;
+}
+
 export async function getRoles() {
   const res = await adminApi.get('/admin/roles');
   return res.data?.data ?? [];

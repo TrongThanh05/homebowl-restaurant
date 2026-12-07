@@ -12,6 +12,11 @@ export async function getReservation(id) {
   return res.data?.data;
 }
 
+export async function createAdminReservation(body) {
+  const res = await adminApi.post('/admin/reservations', body);
+  return res.data?.data;
+}
+
 export async function updateReservation(id, body) {
   const res = await adminApi.patch(`/reservations/${id}`, body);
   return res.data?.data;

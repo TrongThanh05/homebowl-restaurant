@@ -3,7 +3,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { createPayment, getOrderTotals, getPayments } from '../services/paymentsService.js';
+import { useAuth } from '../../context/useAuth.js';
+import { createPayment, getOrderTotals, getPayments, refundPayment } from '../services/paymentsService.js';
 import { getOrders } from '../services/ordersService.js';
 import { formatDateTime, formatVND } from '../utils/adminFormat.js';
 import DataTable from '../components/DataTable.jsx';
@@ -22,10 +23,16 @@ const METHOD_OPTIONS = [
 const EMPTY_FORM = { order_id: '', method: 'CASH', amount: '' };
 
 export default function PaymentsPage() {
+  const { user } = useAuth();
+  const isManagerAdmin = ['ADMIN', 'MANAGER'].includes(user?.roleName);
+
   const [data, setData] = useState({ items: [], meta: { total: 0 } });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
+  const [filterDate, setFilterDate] = useState('');
+  const [filterMethod, setFilterMethod] = useState('');
+  const [filterOrderId, setFilterOrderId] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -37,13 +44,25 @@ export default function PaymentsPage() {
   const [totals, setTotals] = useState(null);
   const [totalsLoading, setTotalsLoading] = useState(false);
 
-  const fetchPayments = useCallback(async (targetPage) => {
-    return getPayments({ page: targetPage, pageSize: 20 });
+  // Refund modal
+  const [refundTarget, setRefundTarget] = useState(null);
+  const [refundForm, setRefundForm] = useState({ amount: '', reason: '' });
+  const [refundSaving, setRefundSaving] = useState(false);
+  const [refundError, setRefundError] = useState('');
+
+  const fetchPayments = useCallback(async (targetPage, dateVal, methodVal, orderIdVal) => {
+    return getPayments({
+      page: targetPage,
+      pageSize: 20,
+      ...(dateVal ? { from: dateVal, to: dateVal } : {}),
+      ...(methodVal ? { method: methodVal } : {}),
+      ...(orderIdVal?.trim() ? { order_id: orderIdVal.trim() } : {}),
+    });
   }, []);
 
   useEffect(() => {
     let active = true;
-    fetchPayments(page)
+    fetchPayments(page, filterDate, filterMethod, filterOrderId)
       .then((res) => {
         if (active) {
           setData(res || { items: [], meta: { total: 0 } });
@@ -59,13 +78,13 @@ export default function PaymentsPage() {
     return () => {
       active = false;
     };
-  }, [fetchPayments, page]);
+  }, [fetchPayments, page, filterDate, filterMethod, filterOrderId]);
 
   async function reload() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetchPayments(page);
+      const res = await fetchPayments(page, filterDate, filterMethod, filterOrderId);
       setData(res || { items: [], meta: { total: 0 } });
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message);
@@ -143,6 +162,33 @@ export default function PaymentsPage() {
     }
   }
 
+  async function handleRefundSubmit(e) {
+    e.preventDefault();
+    if (!refundTarget) return;
+    if (!refundForm.amount || Number(refundForm.amount) <= 0) {
+      setRefundError('Số tiền hoàn phải lớn hơn 0');
+      return;
+    }
+    if (!refundForm.reason.trim() || refundForm.reason.trim().length < 3) {
+      setRefundError('Lý do hoàn tiền bắt buộc (tối thiểu 3 ký tự)');
+      return;
+    }
+    setRefundSaving(true);
+    setRefundError('');
+    try {
+      await refundPayment(refundTarget.id, {
+        amount: Number(refundForm.amount),
+        reason: refundForm.reason.trim(),
+      });
+      setRefundTarget(null);
+      reload();
+    } catch (err) {
+      setRefundError(err.response?.data?.error?.message || err.message);
+    } finally {
+      setRefundSaving(false);
+    }
+  }
+
   const remaining = totals
     ? Math.max(0, Number(totals.total_amount || 0) - Number(totals.paid_amount || 0))
     : null;
@@ -175,7 +221,16 @@ export default function PaymentsPage() {
       label: 'Số tiền',
       align: 'right',
       sortable: true,
-      render: (p) => <span className="adm-fw-700">{formatVND(p.amount)}</span>,
+      render: (p) => (
+        <div>
+          <span className="adm-fw-700">{formatVND(p.amount)}</span>
+          {Number(p.refunded_amount || 0) > 0 && (
+            <div className="adm-text-danger" style={{ fontSize: 11 }}>
+              Đã hoàn: {formatVND(p.refunded_amount)}
+            </div>
+          )}
+        </div>
+      ),
     },
     {
       key: 'paid_at',
@@ -183,6 +238,29 @@ export default function PaymentsPage() {
       sortable: true,
       render: (p) => <span className="adm-nowrap">{formatDateTime(p.paid_at)}</span>,
     },
+    ...(isManagerAdmin ? [{
+      key: 'actions',
+      label: 'Thao tác',
+      align: 'right',
+      searchable: false,
+      render: (p) => {
+        const refundable = Math.max(0, Number(p.amount || 0) - Number(p.refunded_amount || 0));
+        if (refundable <= 0) return <span className="adm-text-muted">Đã hoàn hết</span>;
+        return (
+          <button
+            type="button"
+            className="adm-btn adm-btn--outline adm-btn--sm"
+            onClick={() => {
+              setRefundTarget(p);
+              setRefundForm({ amount: String(refundable), reason: '' });
+              setRefundError('');
+            }}
+          >
+            <i className="fas fa-undo" aria-hidden="true" /> Hoàn tiền
+          </button>
+        );
+      },
+    }] : []),
   ];
 
   return (
@@ -210,8 +288,39 @@ export default function PaymentsPage() {
         rows={data.items || []}
         loading={loading}
         error={error}
-        searchable
-        searchPlaceholder="Tìm theo mã đơn, phương thức..."
+        toolbarExtra={
+          <div className="d-flex flex-wrap adm-gap-2">
+            <input
+              type="date"
+              className="adm-input"
+              style={{ width: 150 }}
+              aria-label="Lọc theo ngày"
+              value={filterDate}
+              onChange={(e) => { setFilterDate(e.target.value); setPage(1); }}
+            />
+            <select
+              className="adm-select"
+              style={{ width: 150 }}
+              aria-label="Lọc theo phương thức"
+              value={filterMethod}
+              onChange={(e) => { setFilterMethod(e.target.value); setPage(1); }}
+            >
+              <option value="">Tất cả PT</option>
+              {METHOD_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </select>
+            <input
+              type="number"
+              className="adm-input"
+              style={{ width: 120 }}
+              placeholder="Mã đơn..."
+              aria-label="Lọc theo mã đơn"
+              value={filterOrderId}
+              onChange={(e) => { setFilterOrderId(e.target.value); setPage(1); }}
+            />
+          </div>
+        }
         page={page}
         pageSize={20}
         total={data.meta?.total ?? 0}
@@ -310,6 +419,41 @@ export default function PaymentsPage() {
               placeholder="0"
             />
             {formErrors.amount && <div className="adm-error-msg">{formErrors.amount}</div>}
+          </div>
+        </FormModal>
+      )}
+
+      {refundTarget && (
+        <FormModal
+          title={`Hoàn tiền giao dịch #${refundTarget.id}`}
+          onClose={() => !refundSaving && setRefundTarget(null)}
+          onSubmit={handleRefundSubmit}
+          submitLabel="Xác nhận hoàn tiền"
+          loading={refundSaving}
+          maxWidth={440}
+        >
+          {refundError && <AlertBox type="error">{refundError}</AlertBox>}
+          <div className="adm-form-group">
+            <label className="adm-label">Số tiền hoàn (VNĐ) *</label>
+            <input
+              type="number"
+              min="1"
+              className="adm-input"
+              value={refundForm.amount}
+              onChange={(e) => setRefundForm((f) => ({ ...f, amount: e.target.value }))}
+              disabled={refundSaving}
+            />
+          </div>
+          <div className="adm-form-group mb-0">
+            <label className="adm-label">Lý do hoàn tiền *</label>
+            <textarea
+              rows={3}
+              className="adm-textarea"
+              value={refundForm.reason}
+              onChange={(e) => setRefundForm((f) => ({ ...f, reason: e.target.value }))}
+              disabled={refundSaving}
+              placeholder="Nhập lý do hoàn tiền..."
+            />
           </div>
         </FormModal>
       )}

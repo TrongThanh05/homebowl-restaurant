@@ -9,9 +9,17 @@ for (const key of REQUIRED) {
   }
 }
 
+const CORS_ORIGINS = (process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+const NODE_ENV = process.env.NODE_ENV || 'development';
+
+if (NODE_ENV === 'production' && CORS_ORIGINS.length === 0) {
+  throw new Error('Missing required environment variable in production: CORS_ORIGINS');
+}
+
 export const env = {
+  NODE_ENV,
   PORT: parseInt(process.env.PORT || '3000', 10),
-  CORS_ORIGINS: (process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean),
+  CORS_ORIGINS,
   DB_SERVER: process.env.DB_SERVER,
   DB_PORT: parseInt(process.env.DB_PORT || '1433', 10),
   DB_NAME: process.env.DB_NAME,

@@ -73,6 +73,9 @@ export default function AdminLayout() {
     );
   }
   if (!isAdminRole(user.roleName)) return <Navigate to="/" replace />;
+  if (user.must_change_password && location.pathname !== '/admin/profile') {
+    return <Navigate to="/admin/profile" replace />;
+  }
 
   // Khớp PAGE_META kể cả route động /admin/orders/:id
   const basePath = location.pathname.startsWith('/admin/orders/')

@@ -47,19 +47,21 @@ export default function OrdersPage() {
 
   const canCreate = ['ADMIN', 'MANAGER', 'WAITER'].includes(user?.roleName);
 
-  const fetchOrders = useCallback(async (targetPage, status, tableId) => {
+  const fetchOrders = useCallback(async (targetPage, status, tableId, dateVal, searchVal) => {
     const params = {
       page: targetPage,
       pageSize: 15,
       ...(status ? { status } : {}),
       ...(tableId ? { tableId } : {}),
+      ...(dateVal ? { from: dateVal, to: dateVal } : {}),
+      ...(searchVal?.trim() ? { search: searchVal.trim() } : {}),
     };
     return getOrders(params);
   }, []);
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchOrders(page, filterStatus, filterTableId), getTables()])
+    Promise.all([fetchOrders(page, filterStatus, filterTableId, filterDate, search), getTables()])
       .then(([ordersRes, tablesRes]) => {
         if (!active) return;
         setData(ordersRes || { items: [], meta: { total: 0 } });
@@ -76,13 +78,13 @@ export default function OrdersPage() {
     return () => {
       active = false;
     };
-  }, [fetchOrders, page, filterStatus, filterTableId]);
+  }, [fetchOrders, page, filterStatus, filterTableId, filterDate, search]);
 
   async function reloadOrders() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetchOrders(page, filterStatus, filterTableId);
+      const res = await fetchOrders(page, filterStatus, filterTableId, filterDate, search);
       setData(res || { items: [], meta: { total: 0 } });
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message);

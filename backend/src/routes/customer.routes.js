@@ -10,11 +10,13 @@ import {
   uploadAvatarController,
   listReservationsController,
   getReservationDetailController,
+  listCustomersController,
 } from '../controllers/customer.controller.js';
 
 const router = createRouter();
 const auth   = [authenticate, requireRole('CUSTOMER')];
 
+router.get('/customers',                      authenticate, requireRole('MANAGER', 'ADMIN'), listCustomersController);
 router.get('/customer/me',                    ...auth, getProfileController);
 router.patch('/customer/me',                  ...auth, updateProfileController);
 router.post('/customer/me/avatar',            ...auth, uploadAvatarController);

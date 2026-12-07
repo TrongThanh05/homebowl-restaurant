@@ -26,3 +26,15 @@ export async function listSubscribers(req, res) {
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }
+
+export async function exportSubscribersCsv(req, res) {
+  try {
+    const query = Object.fromEntries(new URL('http://x' + req.url).searchParams);
+    const csv = await newsletterService.exportSubscribersCsv(query);
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="newsletter-subscribers.csv"',
+    });
+    res.end('\uFEFF' + csv);
+  } catch (err) { sendError(res, err); }
+}

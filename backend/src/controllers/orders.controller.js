@@ -43,10 +43,34 @@ export async function addOrderItem(req, res) {
   } catch (err) { sendError(res, err); }
 }
 
+export async function updateOrderItem(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await ordersService.updateItem(req.params.id, req.params.itemId, body, req.user);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
 export async function updateOrderItemStatus(req, res) {
   try {
     const body = await readJsonBody(req, env.MAX_BODY_BYTES);
-    const data = await ordersService.updateItemStatus(req.params.id, req.params.itemId, body);
+    const data = await ordersService.updateItemStatus(req.params.id, req.params.itemId, body, req.user);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function getKitchenItems(req, res) {
+  try {
+    const query = Object.fromEntries(new URL('http://x' + req.url).searchParams);
+    const data = await ordersService.getKitchenItems(query);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function transferOrder(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await ordersService.transferOrder(req.params.id, body);
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }

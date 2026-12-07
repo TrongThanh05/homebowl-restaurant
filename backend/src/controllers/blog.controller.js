@@ -63,6 +63,13 @@ export async function updatePost(req, res) {
   } catch (err) { sendError(res, err); }
 }
 
+export async function deletePost(req, res) {
+  try {
+    const data = await blogService.deletePost(req.params.id);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
 export async function listBlogCategories(req, res) {
   try {
     const lang = resolveLang(req);
@@ -71,6 +78,29 @@ export async function listBlogCategories(req, res) {
       'Content-Language': lang,
       'Vary': 'Accept-Language',
     });
+  } catch (err) { sendError(res, err); }
+}
+
+export async function createBlogCategory(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await blogService.createBlogCategory(body);
+    sendSuccess(res, data, 201);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function updateBlogCategory(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await blogService.updateBlogCategory(req.params.id, body);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function deleteBlogCategory(req, res) {
+  try {
+    const data = await blogService.deleteBlogCategory(req.params.id);
+    sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }
 
@@ -101,6 +131,13 @@ export async function approveComment(req, res) {
   try {
     const body = await readJsonBody(req, env.MAX_BODY_BYTES);
     const data = await blogService.approveComment(req.params.id, body);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function deleteComment(req, res) {
+  try {
+    const data = await blogService.deleteComment(req.params.id);
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }

@@ -49,3 +49,18 @@ export async function deactivateEmployee(req, res) {
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }
+
+export async function getEmployeeTranslations(req, res) {
+  try {
+    const data = await employeesService.getEmployeeTranslations(req.params.id);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function upsertEmployeeTranslation(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await employeesService.upsertEmployeeTranslation(req.params.id, req.params.lang, body);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}

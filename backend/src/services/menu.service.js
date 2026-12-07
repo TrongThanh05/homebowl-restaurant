@@ -119,3 +119,69 @@ export async function upsertCategoryTranslation(id, lang, body) {
   if (body.name.length > 100) throw badRequest('Tên bản dịch quá dài (tối đa 100 ký tự)');
   return menuRepo.upsertCategoryTranslation(Number(id), lang, body.name.trim());
 }
+
+// ── RECIPES ───────────────────────────────────────────────────
+
+export async function getItemRecipe(id) {
+  const item = await menuRepo.findItemById(Number(id));
+  if (!item) throw notFound('Món ăn không tồn tại');
+  return menuRepo.getItemRecipe(Number(id));
+}
+
+export async function updateItemRecipe(id, body) {
+  const menuItemId = Number(id);
+  const item = await menuRepo.findItemById(menuItemId);
+  if (!item) throw notFound('Món ăn không tồn tại');
+
+  const rawItems = body?.items;
+  if (!Array.isArray(rawItems)) throw badRequest('Danh sách nguyên liệu (items) phải là mảng');
+
+  const seen = new Set();
+  const normalized = [];
+  for (const row of rawItems) {
+    const ingredientId = Number(row?.ingredient_id);
+    const quantity = Number(row?.quantity);
+    if (!Number.isInteger(ingredientId) || ingredientId <= 0) {
+      throw badRequest('ingredient_id không hợp lệ');
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw badRequest('Định lượng nguyên liệu phải lớn hơn 0');
+    }
+    if (seen.has(ingredientId)) {
+      throw badRequest('Không được trùng nguyên liệu trong cùng công thức');
+    }
+    seen.add(ingredientId);
+    normalized.push({ ingredient_id: ingredientId, quantity });
+  }
+
+  return menuRepo.replaceItemRecipe(menuItemId, normalized);
+}
+
+// ── WEBSITE MENU SECTIONS ─────────────────────────────────────
+
+const VALID_WEBSITE_SECTIONS = ['starters', 'drinks', 'desserts', 'mains', 'lunch', 'dinner'];
+
+export async function listWebsiteMenuItems() {
+  return menuRepo.listWebsiteMenuItems();
+}
+
+export async function setWebsiteMenuSection(section, body) {
+  if (!VALID_WEBSITE_SECTIONS.includes(section)) {
+    throw badRequest(`Section không hợp lệ. Các giá trị hợp lệ: ${VALID_WEBSITE_SECTIONS.join(', ')}`);
+  }
+  const rawItems = body?.items;
+  if (!Array.isArray(rawItems)) throw badRequest('Danh sách món (items) phải là mảng');
+  const seen = new Set();
+  const normalized = [];
+  rawItems.forEach((row, idx) => {
+    const menuItemId = Number(row?.menu_item_id ?? row);
+    if (!Number.isInteger(menuItemId) || menuItemId <= 0) {
+      throw badRequest('menu_item_id không hợp lệ');
+    }
+    if (!seen.has(menuItemId)) {
+      seen.add(menuItemId);
+      normalized.push({ menu_item_id: menuItemId, sort_order: Number(row?.sort_order ?? idx + 1) });
+    }
+  });
+  return menuRepo.replaceWebsiteMenuSection(section, normalized);
+}

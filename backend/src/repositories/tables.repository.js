@@ -73,3 +73,87 @@ export async function updateTable(id, fields) {
   `);
   return result.recordset[0] || null;
 }
+
+/**
+ * Synchronize table status inside an existing transaction:
+ * - OUT_OF_SERVICE stays OUT_OF_SERVICE
+ * - Any OPEN/SERVING order -> OCCUPIED
+ * - Any CONFIRMED reservation within ±2h of now -> RESERVED
+ * - Otherwise -> AVAILABLE
+ */
+export async function syncTableStatusTx(tableId, transaction) {
+  if (!tableId) return null;
+  const result = await transaction.request()
+    .input('tableId', sql.Int, tableId)
+    .query(`
+      SELECT id, status FROM dining_tables WITH (UPDLOCK, HOLDLOCK) WHERE id = @tableId;
+
+      SELECT COUNT(1) AS open_orders
+      FROM orders WITH (UPDLOCK, HOLDLOCK)
+      WHERE table_id = @tableId AND status IN ('OPEN', 'SERVING');
+
+      SELECT COUNT(1) AS active_reservations
+      FROM reservations WITH (UPDLOCK, HOLDLOCK)
+      WHERE table_id = @tableId
+        AND status = 'CONFIRMED'
+        AND reserved_at BETWEEN DATEADD(HOUR, -2, SYSDATETIME()) AND DATEADD(HOUR, 2, SYSDATETIME());
+    `);
+
+  const table = result.recordsets[0]?.[0];
+  if (!table) return null;
+  if (table.status === 'OUT_OF_SERVICE') return table;
+
+  const openOrders = Number(result.recordsets[1]?.[0]?.open_orders || 0);
+  const activeReservations = Number(result.recordsets[2]?.[0]?.active_reservations || 0);
+
+  let nextStatus = 'AVAILABLE';
+  if (openOrders > 0) nextStatus = 'OCCUPIED';
+  else if (activeReservations > 0) nextStatus = 'RESERVED';
+
+  if (table.status === nextStatus) return table;
+
+  const upd = await transaction.request()
+    .input('tableId', sql.Int, tableId)
+    .input('nextStatus', sql.VarChar(20), nextStatus)
+    .query(`
+      UPDATE dining_tables SET status = @nextStatus
+      OUTPUT INSERTED.*
+      WHERE id = @tableId
+    `);
+  return upd.recordset[0] || table;
+}
+
+export async function getTableTranslations(tableId) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('id', sql.Int, tableId)
+    .query('SELECT lang_code, area, updated_at FROM dining_table_translations WHERE table_id = @id ORDER BY lang_code');
+  return result.recordset;
+}
+
+export async function upsertTableTranslation(tableId, langCode, area) {
+  const pool = await getPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    const upd = await new sql.Request(tx)
+      .input('id', sql.Int, tableId)
+      .input('lang', sql.VarChar(5), langCode)
+      .input('area', sql.NVarChar(50), area)
+      .query(`UPDATE dining_table_translations WITH (UPDLOCK, HOLDLOCK)
+              SET area = @area, updated_at = SYSDATETIME()
+              WHERE table_id = @id AND lang_code = @lang`);
+    if (upd.rowsAffected[0] === 0) {
+      await new sql.Request(tx)
+        .input('id', sql.Int, tableId)
+        .input('lang', sql.VarChar(5), langCode)
+        .input('area', sql.NVarChar(50), area)
+        .query('INSERT INTO dining_table_translations (table_id, lang_code, area) VALUES (@id, @lang, @area)');
+    }
+    await tx.commit();
+    return { table_id: tableId, lang_code: langCode, area };
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}

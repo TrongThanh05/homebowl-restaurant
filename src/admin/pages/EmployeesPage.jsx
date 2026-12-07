@@ -3,15 +3,17 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { getEmployees, createEmployee, updateEmployee, deactivateEmployee } from '../services/employeesService.js';
+import adminApi from '../services/adminApi.js';
 import Spinner from '../components/Spinner.jsx';
 import AlertBox from '../components/AlertBox.jsx';
 import ConfirmModal from '../components/ConfirmModal.jsx';
 import Pagination from '../components/Pagination.jsx';
+import ImageUploadField from '../components/ImageUploadField.jsx';
 
 const POSITION_OPTS = ['Quản lý', 'Bếp trưởng', 'Bếp phó', 'Phục vụ', 'Thu ngân', 'Khác'];
 
 const EMPTY_FORM = {
-  email: '', password: '', full_name: '', phone: '', position: '', hired_date: '',
+  email: '', password: '', full_name: '', phone: '', position: '', hired_date: '', avatar: '', en_position: '', en_description: '',
 };
 
 function fmtDate(s) {
@@ -78,8 +80,17 @@ export default function EmployeesPage() {
       full_name: emp.full_name, phone: emp.phone || '',
       position: emp.position || '',
       hired_date: emp.hired_date ? emp.hired_date.slice(0, 10) : '',
+      avatar: emp.avatar || '',
+      en_position: '',
+      en_description: '',
     });
     setFErrors({}); setFError(''); setModal('form');
+    adminApi.get(`/employees/${emp.id}/translations`).then((res) => {
+      const en = (res.data?.data || []).find((t) => t.lang_code === 'en');
+      if (en) {
+        setForm((f) => ({ ...f, en_position: en.position || '', en_description: en.description || '' }));
+      }
+    }).catch(() => {});
   }
 
   function validate() {
@@ -99,9 +110,20 @@ export default function EmployeesPage() {
     setSaving(true); setFError('');
     try {
       if (editing) {
-        const patch = { full_name: form.full_name.trim(), phone: form.phone.trim() || null, position: form.position.trim() || null };
+        const patch = {
+          full_name: form.full_name.trim(),
+          phone: form.phone.trim() || null,
+          position: form.position.trim() || null,
+          avatar: form.avatar?.trim() || null,
+        };
         if (form.hired_date) patch.hired_date = form.hired_date;
         await updateEmployee(editing.id, patch);
+        if (form.en_position.trim() || form.en_description.trim()) {
+          await adminApi.patch(`/employees/${editing.id}/translations/en`, {
+            position: form.en_position.trim() || null,
+            description: form.en_description.trim() || null,
+          });
+        }
       } else {
         await createEmployee({
           email: form.email.trim(), password: form.password,
@@ -317,6 +339,35 @@ export default function EmployeesPage() {
                   </div>
                 </div>
               </div>
+
+              {editing && (
+                <>
+                  <ImageUploadField
+                    label="Ảnh đại diện (Avatar)"
+                    value={form.avatar}
+                    onChange={(url) => setForm((f) => ({ ...f, avatar: url }))}
+                    disabled={saving}
+                  />
+                  <div className="adm-row">
+                    <div className="adm-col">
+                      <div className="adm-form-group">
+                        <label className="adm-label">Chức vụ (EN)</label>
+                        <input className="adm-input" value={form.en_position}
+                          onChange={(e) => setForm({ ...form, en_position: e.target.value })}
+                          disabled={saving} placeholder="Head Chef, Waiter..." />
+                      </div>
+                    </div>
+                    <div className="adm-col">
+                      <div className="adm-form-group">
+                        <label className="adm-label">Mô tả (EN)</label>
+                        <input className="adm-input" value={form.en_description}
+                          onChange={(e) => setForm({ ...form, en_description: e.target.value })}
+                          disabled={saving} placeholder="Short bio in English..." />
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
             <div className="adm-modal__footer">
               <button className="adm-btn adm-btn--outline" onClick={() => setModal(null)} disabled={saving}>Hủy</button>

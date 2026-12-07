@@ -51,3 +51,52 @@ export async function upsertImageTranslation(id, lang, body) {
   if (body.title.length > 150) throw badRequest('Tiêu đề quá dài (tối đa 150 ký tự)');
   return galleryRepo.upsertImageTranslation(Number(id), lang, body.title.trim());
 }
+
+export async function deleteImage(id) {
+  const iid = Number(id);
+  if (!Number.isInteger(iid) || iid <= 0) throw badRequest('ID ảnh không hợp lệ');
+  const deleted = await galleryRepo.deleteImage(iid);
+  if (!deleted) throw notFound('Ảnh không tồn tại');
+  return deleted;
+}
+
+export async function setImageCategories(id, body) {
+  const iid = Number(id);
+  const image = await galleryRepo.findImageById(iid);
+  if (!image) throw notFound('Ảnh không tồn tại');
+  const categoryIds = Array.isArray(body?.category_ids)
+    ? [...new Set(body.category_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+    : [];
+  return galleryRepo.setImageCategories(iid, categoryIds);
+}
+
+export async function createCategory(body) {
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  const slug = typeof body?.slug === 'string' ? body.slug.trim() : '';
+  if (!name) throw badRequest('Tên danh mục ảnh là bắt buộc');
+  if (!slug) throw badRequest('Slug danh mục ảnh là bắt buộc');
+  return galleryRepo.createCategory(name, slug, Number(body?.sort_order ?? 0));
+}
+
+export async function updateCategory(id, body) {
+  const cat = await galleryRepo.findCategoryById(Number(id));
+  if (!cat) throw notFound('Danh mục ảnh không tồn tại');
+  return galleryRepo.updateCategory(Number(id), body);
+}
+
+export async function deleteCategory(id) {
+  const cid = Number(id);
+  if (!Number.isInteger(cid) || cid <= 0) throw badRequest('ID danh mục không hợp lệ');
+  const deleted = await galleryRepo.deleteCategory(cid);
+  if (!deleted) throw notFound('Danh mục ảnh không tồn tại');
+  return deleted;
+}
+
+export async function upsertCategoryTranslation(id, lang, body) {
+  validateLang(lang);
+  const cat = await galleryRepo.findCategoryById(Number(id));
+  if (!cat) throw notFound('Danh mục ảnh không tồn tại');
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  if (!name) throw badRequest('Tên bản dịch là bắt buộc');
+  return galleryRepo.upsertCategoryTranslation(Number(id), lang, name);
+}

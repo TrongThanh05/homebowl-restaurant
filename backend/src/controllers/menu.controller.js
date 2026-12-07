@@ -114,3 +114,33 @@ export async function upsertCategoryTranslation(req, res) {
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }
+
+export async function getItemRecipe(req, res) {
+  try {
+    const data = await menuService.getItemRecipe(req.params.id);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function updateItemRecipe(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await menuService.updateItemRecipe(req.params.id, body);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function listWebsiteMenuItems(req, res) {
+  try {
+    const data = await menuService.listWebsiteMenuItems();
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function setWebsiteMenuSection(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await menuService.setWebsiteMenuSection(req.params.section, body);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}

@@ -12,6 +12,14 @@ export async function createReservation(req, res) {
   } catch (err) { sendError(res, err); }
 }
 
+export async function createAdminReservation(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await reservationsService.createAdmin(body);
+    sendSuccess(res, data, 201);
+  } catch (err) { sendError(res, err); }
+}
+
 export async function listReservations(req, res) {
   try {
     const query = Object.fromEntries(new URL('http://x' + req.url).searchParams);

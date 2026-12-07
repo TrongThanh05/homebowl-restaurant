@@ -167,6 +167,43 @@ export async function updatePost(id, fields) {
   return result.recordset[0] || null;
 }
 
+export async function deletePost(id) {
+  const pool = await getPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    const existing = await new sql.Request(tx)
+      .input('id', sql.Int, id)
+      .query('SELECT id FROM blog_posts WITH (UPDLOCK, HOLDLOCK) WHERE id = @id');
+    if (!existing.recordset[0]) {
+      await tx.rollback();
+      return null;
+    }
+
+    await new sql.Request(tx)
+      .input('id', sql.Int, id)
+      .query('DELETE FROM blog_comments WHERE post_id = @id');
+
+    await new sql.Request(tx)
+      .input('id', sql.Int, id)
+      .query('DELETE FROM blog_post_translations WHERE post_id = @id');
+
+    await new sql.Request(tx)
+      .input('id', sql.Int, id)
+      .query('DELETE FROM blog_post_categories WHERE post_id = @id');
+
+    await new sql.Request(tx)
+      .input('id', sql.Int, id)
+      .query('DELETE FROM blog_posts WHERE id = @id');
+
+    await tx.commit();
+    return { deleted: true, id };
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}
+
 export async function getMostViewed(limit = 5, lang = 'vi') {
   const pool = await getPool();
   const result = await pool.request()
@@ -238,6 +275,68 @@ export async function findBlogCategoryById(id) {
   return result.recordset[0] || null;
 }
 
+export async function createBlogCategory(name, slug, sortOrder = 0) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('name', sql.NVarChar(100), name)
+    .input('slug', sql.VarChar(120), slug)
+    .input('sortOrder', sql.Int, sortOrder)
+    .query(`
+      INSERT INTO blog_categories (name, slug, sort_order)
+      OUTPUT INSERTED.*
+      VALUES (@name, @slug, @sortOrder)
+    `);
+  return result.recordset[0];
+}
+
+export async function updateBlogCategory(id, fields) {
+  const pool = await getPool();
+  const sets = [];
+  const req = pool.request().input('id', sql.Int, id);
+  if (fields.name !== undefined) {
+    sets.push('name = @name');
+    req.input('name', sql.NVarChar(100), fields.name);
+  }
+  if (fields.slug !== undefined) {
+    sets.push('slug = @slug');
+    req.input('slug', sql.VarChar(120), fields.slug);
+  }
+  if (fields.sort_order !== undefined) {
+    sets.push('sort_order = @sortOrder');
+    req.input('sortOrder', sql.Int, fields.sort_order);
+  }
+  if (!sets.length) return findBlogCategoryById(id);
+  const result = await req.query(`
+    UPDATE blog_categories SET ${sets.join(', ')}
+    OUTPUT INSERTED.*
+    WHERE id = @id
+  `);
+  return result.recordset[0] || null;
+}
+
+export async function deleteBlogCategory(id) {
+  const pool = await getPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    const check = await new sql.Request(tx)
+      .input('id', sql.Int, id)
+      .query('SELECT id FROM blog_categories WHERE id = @id');
+    if (!check.recordset[0]) {
+      await tx.rollback();
+      return null;
+    }
+    await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM blog_category_translations WHERE category_id = @id');
+    await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM blog_post_categories WHERE category_id = @id');
+    await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM blog_categories WHERE id = @id');
+    await tx.commit();
+    return { deleted: true, id };
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}
+
 // ── COMMENTS ─────────────────────────────────────────────────
 
 export async function listComments(postId, page, pageSize) {
@@ -298,9 +397,13 @@ export async function getApprovedCommentsBySlug(slug) {
   return result.recordset;
 }
 
-export async function listPendingComments(page, pageSize) {
+export async function listPendingComments(page, pageSize, status = 'pending') {
   const pool = await getPool();
   const offset = (page - 1) * pageSize;
+  let where = 'WHERE bc.is_approved = 0';
+  if (status === 'approved') where = 'WHERE bc.is_approved = 1';
+  else if (status === 'all') where = '';
+
   const result = await pool.request()
     .input('offset', sql.Int, offset)
     .input('pageSize', sql.Int, pageSize)
@@ -308,18 +411,29 @@ export async function listPendingComments(page, pageSize) {
       SELECT bc.*, bp.title AS post_title
       FROM blog_comments bc
       JOIN blog_posts bp ON bp.id = bc.post_id
-      WHERE bc.is_approved = 0
+      ${where}
       ORDER BY bc.created_at DESC
       OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
     `);
   return result.recordset;
 }
 
-export async function countPendingComments() {
+export async function countPendingComments(status = 'pending') {
+  const pool = await getPool();
+  let where = 'WHERE is_approved = 0';
+  if (status === 'approved') where = 'WHERE is_approved = 1';
+  else if (status === 'all') where = '';
+  const result = await pool.request()
+    .query(`SELECT COUNT(1) AS total FROM blog_comments ${where}`);
+  return result.recordset[0].total;
+}
+
+export async function deleteComment(id) {
   const pool = await getPool();
   const result = await pool.request()
-    .query('SELECT COUNT(1) AS total FROM blog_comments WHERE is_approved = 0');
-  return result.recordset[0].total;
+    .input('id', sql.Int, id)
+    .query('DELETE FROM blog_comments OUTPUT DELETED.id WHERE id = @id');
+  return result.recordset[0] ? { deleted: true, id } : null;
 }
 
 // ── TRANSLATIONS ─────────────────────────────────────────────

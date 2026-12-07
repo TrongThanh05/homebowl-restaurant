@@ -155,3 +155,65 @@ export async function findReservationDetailByUserIdAndId(userId, reservationId) 
   reservation.order_items = itemsResult.recordset; // [] nếu chỉ đặt bàn
   return reservation;
 }
+
+/**
+ * Danh sách khách hàng cho quản lý/admin (phân trang, tìm theo tên/SĐT/email),
+ * kèm số lần đặt bàn, lần cuối ghé, và đánh giá gần nhất.
+ */
+export async function listCustomers({ page, pageSize, search }) {
+  const pool = await getPool();
+  const offset = (page - 1) * pageSize;
+  const searchPattern = search ? `%${search}%` : null;
+
+  const result = await pool.request()
+    .input('search', sql.NVarChar, searchPattern)
+    .input('offset', sql.Int, offset)
+    .input('pageSize', sql.Int, pageSize)
+    .query(`
+      SELECT
+        c.id,
+        c.user_id,
+        c.full_name,
+        c.phone,
+        COALESCE(c.email, u.email) AS email,
+        c.created_at,
+        (SELECT COUNT(1) FROM reservations r WHERE r.customer_id = c.id) AS reservation_count,
+        (SELECT MAX(r.reserved_at) FROM reservations r WHERE r.customer_id = c.id) AS last_visit,
+        lr.rating       AS latest_review_rating,
+        lr.content      AS latest_review_content,
+        lr.created_at   AS latest_review_at,
+        lr.is_published AS latest_review_published
+      FROM customers c
+      LEFT JOIN users u ON u.id = c.user_id
+      OUTER APPLY (
+        SELECT TOP 1 rv.rating, rv.content, rv.created_at, rv.is_published
+        FROM reviews rv
+        WHERE rv.customer_id = c.id
+        ORDER BY rv.created_at DESC, rv.id DESC
+      ) lr
+      WHERE (@search IS NULL
+             OR c.full_name LIKE @search
+             OR c.phone LIKE @search
+             OR COALESCE(c.email, u.email) LIKE @search)
+      ORDER BY c.created_at DESC, c.id DESC
+      OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
+    `);
+  return result.recordset;
+}
+
+export async function countCustomers(search) {
+  const pool = await getPool();
+  const searchPattern = search ? `%${search}%` : null;
+  const result = await pool.request()
+    .input('search', sql.NVarChar, searchPattern)
+    .query(`
+      SELECT COUNT(1) AS total
+      FROM customers c
+      LEFT JOIN users u ON u.id = c.user_id
+      WHERE (@search IS NULL
+             OR c.full_name LIKE @search
+             OR c.phone LIKE @search
+             OR COALESCE(c.email, u.email) LIKE @search)
+    `);
+  return result.recordset[0].total;
+}

@@ -36,7 +36,21 @@ export function createAuthController(authService = createAuthService()) {
     }
   }
 
-  return { loginController, registerController, me };
+  async function changePasswordController(req, res) {
+    try {
+      const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+      const data = await authService.changePassword(
+        req.user.id,
+        body.current_password,
+        body.new_password
+      );
+      sendSuccess(res, data, 200);
+    } catch (err) {
+      sendError(res, err);
+    }
+  }
+
+  return { loginController, registerController, me, changePasswordController };
 }
 
 const defaultController = createAuthController();
@@ -44,3 +58,4 @@ const defaultController = createAuthController();
 export const loginController = defaultController.loginController;
 export const registerController = defaultController.registerController;
 export const me = defaultController.me;
+export const changePasswordController = defaultController.changePasswordController;

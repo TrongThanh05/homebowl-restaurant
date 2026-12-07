@@ -35,3 +35,25 @@ export async function publishReview(req, res) {
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }
+
+export async function deleteReview(req, res) {
+  try {
+    const data = await reviewsService.deleteReview(req.params.id);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function getReviewTranslations(req, res) {
+  try {
+    const data = await reviewsService.getReviewTranslations(req.params.id);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function upsertReviewTranslation(req, res) {
+  try {
+    const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+    const data = await reviewsService.upsertReviewTranslation(req.params.id, req.params.lang, body);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}

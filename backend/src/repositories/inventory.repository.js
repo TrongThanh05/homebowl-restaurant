@@ -123,19 +123,20 @@ export async function getLowStock() {
 
 // ── STOCK MOVEMENTS ───────────────────────────────────────────
 
-export async function createMovement(ingredientId, supplierId, type, quantity, unitCost, createdBy) {
+export async function createMovement(ingredientId, supplierId, type, quantity, unitCost, createdBy, note = null) {
   const pool = await getPool();
   const result = await pool.request()
     .input('ingredientId', sql.Int, ingredientId)
     .input('supplierId', sql.Int, supplierId ?? null)
     .input('type', sql.NVarChar, type)
-    .input('quantity', sql.Decimal(10, 2), quantity)
+    .input('quantity', sql.Decimal(18, 3), quantity)
     .input('unitCost', sql.Decimal(10, 2), unitCost ?? null)
     .input('createdBy', sql.Int, createdBy ?? null)
+    .input('note', sql.NVarChar(300), note ?? null)
     .query(`
-      INSERT INTO stock_movements (ingredient_id, supplier_id, type, quantity, unit_cost, created_by)
+      INSERT INTO stock_movements (ingredient_id, supplier_id, type, quantity, unit_cost, created_by, note)
       OUTPUT INSERTED.*
-      VALUES (@ingredientId, @supplierId, @type, @quantity, @unitCost, @createdBy)
+      VALUES (@ingredientId, @supplierId, @type, @quantity, @unitCost, @createdBy, @note)
     `);
   return result.recordset[0];
 }

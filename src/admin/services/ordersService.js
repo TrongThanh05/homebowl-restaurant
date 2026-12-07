@@ -27,8 +27,28 @@ export async function addOrderItem(orderId, body) {
   return res.data?.data;
 }
 
+export async function updateOrderItem(orderId, itemId, body) {
+  const res = await adminApi.patch(`/orders/${orderId}/items/${itemId}`, body);
+  return res.data?.data;
+}
+
 export async function updateOrderItemStatus(orderId, itemId, status) {
   const res = await adminApi.patch(`/orders/${orderId}/items/${itemId}/status`, { status });
+  return res.data?.data;
+}
+
+export async function getKitchenItems(params = {}) {
+  const res = await adminApi.get('/kitchen/items', { params });
+  return res.data?.data ?? [];
+}
+
+export async function transferOrder(orderId, body) {
+  const res = await adminApi.post(`/orders/${orderId}/transfer`, body);
+  return res.data?.data;
+}
+
+export async function applyOrderDiscount(orderId, body) {
+  const res = await adminApi.patch(`/orders/${orderId}/discount`, body);
   return res.data?.data;
 }
 

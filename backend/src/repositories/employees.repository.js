@@ -56,7 +56,28 @@ export async function listEmployees(options = {}) {
 }
 
 export async function listChefs(lang = 'vi') {
-  return listEmployees({ isActive: true, role: 'chef', lang });
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('lang', sql.VarChar(5), lang)
+    .query(`
+      SELECT e.id,
+             e.full_name AS name,
+             COALESCE(NULLIF(et.position, N''), e.position) AS position,
+             COALESCE(NULLIF(et.position, N''), e.position) AS title,
+             COALESCE(NULLIF(et.description, N''), e.description) AS description,
+             COALESCE(NULLIF(et.description, N''), e.description) AS [desc],
+             u.avatar
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      JOIN roles r ON r.id = u.role_id
+      LEFT JOIN employees_translations et ON et.employee_id = e.id AND et.lang_code = @lang
+      WHERE e.is_active = 1
+        AND u.is_active = 1
+        AND (r.name = 'CHEF' OR e.position LIKE N'%Bếp%' OR e.position LIKE N'%Chef%' OR e.description IS NOT NULL)
+      ORDER BY e.id ASC
+    `);
+  return result.recordset;
 }
 
 export async function listEmployeesByRole(roleId) {
@@ -155,6 +176,49 @@ export async function createEmployee(userData, employeeData) {
   }
 }
 
+export async function getEmployeeTranslations(employeeId) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('id', sql.Int, employeeId)
+    .query(`
+      SELECT lang_code, position, description, updated_at
+      FROM employees_translations
+      WHERE employee_id = @id
+      ORDER BY lang_code
+    `);
+  return result.recordset;
+}
+
+export async function upsertEmployeeTranslation(employeeId, langCode, position, description) {
+  const pool = await getPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    const upd = await new sql.Request(tx)
+      .input('id', sql.Int, employeeId)
+      .input('lang', sql.VarChar(5), langCode)
+      .input('position', sql.NVarChar(255), position ?? null)
+      .input('description', sql.NVarChar(sql.MAX), description ?? null)
+      .query(`UPDATE employees_translations WITH (UPDLOCK, HOLDLOCK)
+              SET position = @position, description = @description, updated_at = SYSDATETIME()
+              WHERE employee_id = @id AND lang_code = @lang`);
+    if (upd.rowsAffected[0] === 0) {
+      await new sql.Request(tx)
+        .input('id', sql.Int, employeeId)
+        .input('lang', sql.VarChar(5), langCode)
+        .input('position', sql.NVarChar(255), position ?? null)
+        .input('description', sql.NVarChar(sql.MAX), description ?? null)
+        .query(`INSERT INTO employees_translations (employee_id, lang_code, position, description)
+                VALUES (@id, @lang, @position, @description)`);
+    }
+    await tx.commit();
+    return { employee_id: employeeId, lang_code: langCode, position, description };
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}
+
 export async function updateEmployee(id, fields) {
   const pool = await getPool();
   const sets = [];
@@ -178,6 +242,12 @@ export async function updateEmployee(id, fields) {
   if (fields.is_active !== undefined) {
     sets.push('is_active = @isActive');
     req.input('isActive', sql.Bit, fields.is_active ? 1 : 0);
+  }
+  if (fields.avatar !== undefined) {
+    await pool.request()
+      .input('empId', sql.Int, id)
+      .input('avatar', sql.NVarChar(255), fields.avatar || null)
+      .query('UPDATE users SET avatar = @avatar WHERE id = (SELECT user_id FROM employees WHERE id = @empId)');
   }
   if (!sets.length) return findEmployeeById(id);
   const result = await req.query(`

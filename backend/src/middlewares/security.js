@@ -9,7 +9,10 @@ export function securityMiddleware(req, res, next) {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-XSS-Protection', '0');
 
-  const proto = req.headers['x-forwarded-proto'] || req.socket?.encrypted ? 'https' : 'http';
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const proto = forwardedProto
+    ? String(forwardedProto).split(',')[0].trim().toLowerCase()
+    : (req.socket?.encrypted ? 'https' : 'http');
   if (proto === 'https') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
@@ -23,8 +26,8 @@ export function securityMiddleware(req, res, next) {
     res.setHeader('Access-Control-Allow-Origin', '*');
   }
 
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Idempotency-Key');
 
   // OPTIONS preflight
   if (req.method === 'OPTIONS') {

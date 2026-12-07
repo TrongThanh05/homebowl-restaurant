@@ -2,7 +2,7 @@
 // Màn hình Bếp (CHEF): bảng Kanban / danh sách order_items theo NEW → COOKING → READY → SERVED
 
 import { useCallback, useEffect, useState } from 'react';
-import { getOrder, getOrders, updateOrderItemStatus } from '../services/ordersService.js';
+import { getKitchenItems, updateOrderItemStatus } from '../services/ordersService.js';
 import { formatDateTime } from '../utils/adminFormat.js';
 import LoadingSpinner from '../components/LoadingSpinner.jsx';
 import AlertBox from '../components/AlertBox.jsx';
@@ -17,32 +17,7 @@ const COLUMNS = [
 ];
 
 async function fetchKitchenBoardItems() {
-  const [openRes, servingRes] = await Promise.all([
-    getOrders({ status: 'OPEN', page: 1, pageSize: 20 }),
-    getOrders({ status: 'SERVING', page: 1, pageSize: 20 }),
-  ]);
-
-  const activeOrders = [...(openRes?.items || []), ...(servingRes?.items || [])];
-  if (activeOrders.length === 0) return [];
-
-  const details = await Promise.all(
-    activeOrders.map((o) => getOrder(o.id).catch(() => null)),
-  );
-
-  const flat = [];
-  for (const ord of details) {
-    if (!ord || !Array.isArray(ord.items)) continue;
-    for (const item of ord.items) {
-      if (item.status === 'CANCELLED') continue;
-      flat.push({
-        ...item,
-        order_id: ord.id,
-        table_code: ord.table_code || `Bàn #${ord.table_id}`,
-        order_created_at: ord.created_at,
-      });
-    }
-  }
-  return flat;
+  return getKitchenItems({ status: 'NEW,COOKING,READY,SERVED' });
 }
 
 export default function KitchenPage() {

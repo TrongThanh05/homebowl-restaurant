@@ -7,8 +7,14 @@ export async function getPayments(params = {}) {
   return res.data?.data ?? { items: [], meta: {} };
 }
 
-export async function createPayment(body) {
-  const res = await adminApi.post('/payments', body);
+export async function createPayment(body, idempotencyKey) {
+  const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
+  const res = await adminApi.post('/payments', body, headers ? { headers } : undefined);
+  return res.data?.data;
+}
+
+export async function refundPayment(paymentId, body) {
+  const res = await adminApi.post(`/payments/${paymentId}/refund`, body);
   return res.data?.data;
 }
 

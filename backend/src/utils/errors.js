@@ -30,6 +30,10 @@ export function conflict(message, code = 'CONFLICT') {
   return new HttpError(409, message, code);
 }
 
+export function tooManyRequests(message = 'Quá nhiều yêu cầu, vui lòng thử lại sau') {
+  return new HttpError(429, message, 'TOO_MANY_REQUESTS');
+}
+
 export function internal(message = 'Lỗi hệ thống') {
   return new HttpError(500, message, 'INTERNAL_ERROR');
 }

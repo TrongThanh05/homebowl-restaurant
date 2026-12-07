@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import * as employeesRepo from '../repositories/employees.repository.js';
 import { findRoleByName, findUserByEmail } from '../repositories/auth.repository.js';
 import { badRequest, notFound, conflict } from '../utils/errors.js';
+import { SUPPORTED_LANGS } from '../utils/lang.js';
 
 export async function listEmployees(query = {}) {
   const isActive = query.isActive !== undefined
@@ -54,4 +55,24 @@ export async function deactivateEmployee(id) {
   const emp = await employeesRepo.findEmployeeById(Number(id));
   if (!emp) throw notFound('Nhân viên không tồn tại');
   return employeesRepo.deactivate(Number(id));
+}
+
+export async function getEmployeeTranslations(id) {
+  const emp = await employeesRepo.findEmployeeById(Number(id));
+  if (!emp) throw notFound('Nhân viên không tồn tại');
+  return employeesRepo.getEmployeeTranslations(Number(id));
+}
+
+export async function upsertEmployeeTranslation(id, lang, body) {
+  if (!SUPPORTED_LANGS.includes(lang) || lang === 'vi') {
+    throw badRequest('Ngôn ngữ không được hỗ trợ hoặc là ngôn ngữ gốc (vi)', 'UNSUPPORTED_LANG');
+  }
+  const emp = await employeesRepo.findEmployeeById(Number(id));
+  if (!emp) throw notFound('Nhân viên không tồn tại');
+  const position = body?.position !== undefined ? String(body.position).trim() : null;
+  const description = body?.description !== undefined ? String(body.description).trim() : null;
+  if (!position && !description) {
+    throw badRequest('Cần cung cấp position hoặc description cho bản dịch');
+  }
+  return employeesRepo.upsertEmployeeTranslation(Number(id), lang, position, description);
 }

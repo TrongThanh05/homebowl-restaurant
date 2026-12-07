@@ -3,29 +3,39 @@
 import * as reviewsRepo from '../repositories/reviews.repository.js';
 import { getPool, sql } from '../config/database.js';
 import { badRequest, notFound } from '../utils/errors.js';
+import { SUPPORTED_LANGS } from '../utils/lang.js';
 
-async function findOrCreateCustomer(body) {
+async function createPublicCustomer(body) {
+  const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
+  if (fullName.length < 2 || fullName.length > 150) {
+    throw badRequest('Họ tên phải từ 2 đến 150 ký tự');
+  }
+
+  const phone = body.phone !== undefined && body.phone !== null && String(body.phone).trim() !== ''
+    ? String(body.phone).trim()
+    : null;
+  if (phone && (phone.length > 20 || !/^[0-9+\-\s().]{6,20}$/.test(phone))) {
+    throw badRequest('Số điện thoại không hợp lệ');
+  }
+
+  const email = body.email !== undefined && body.email !== null && String(body.email).trim() !== ''
+    ? String(body.email).trim()
+    : null;
+  if (email && (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    throw badRequest('Định dạng email không hợp lệ');
+  }
+
   const pool = await getPool();
-  if (body.customer_id) {
-    const result = await pool.request()
-      .input('id', sql.Int, body.customer_id)
-      .query('SELECT id FROM customers WHERE id = @id');
-    if (!result.recordset[0]) throw badRequest('customer_id không tồn tại');
-    return body.customer_id;
-  }
-  if (body.full_name) {
-    const result = await pool.request()
-      .input('fullName', sql.NVarChar, body.full_name)
-      .input('phone', sql.NVarChar, body.phone ?? null)
-      .input('email', sql.NVarChar, body.email ?? null)
-      .query(`
-        INSERT INTO customers (full_name, phone, email)
-        OUTPUT INSERTED.id
-        VALUES (@fullName, @phone, @email)
-      `);
-    return result.recordset[0].id;
-  }
-  throw badRequest('Cần cung cấp customer_id hoặc full_name');
+  const result = await pool.request()
+    .input('fullName', sql.NVarChar(150), fullName)
+    .input('phone', sql.VarChar(20), phone)
+    .input('email', sql.NVarChar(150), email)
+    .query(`
+      INSERT INTO customers (full_name, phone, email)
+      OUTPUT INSERTED.id
+      VALUES (@fullName, @phone, @email)
+    `);
+  return result.recordset[0].id;
 }
 
 export async function listPublished(query) {
@@ -50,12 +60,16 @@ export async function listAll(query) {
 }
 
 export async function createReview(body) {
-  const { rating, content } = body;
-  if (!rating || Number(rating) < 1 || Number(rating) > 5) {
-    throw badRequest('Điểm đánh giá phải từ 1 đến 5');
+  const rawRating = Number(body?.rating);
+  if (!Number.isInteger(rawRating) || rawRating < 1 || rawRating > 5) {
+    throw badRequest('Điểm đánh giá phải là số nguyên từ 1 đến 5');
   }
-  const customerId = await findOrCreateCustomer(body);
-  return reviewsRepo.createReview(Number(customerId), Number(rating), content);
+  const content = typeof body?.content === 'string' ? body.content.trim() : '';
+  if (content.length < 5 || content.length > 1000) {
+    throw badRequest('Nội dung đánh giá phải từ 5 đến 1000 ký tự');
+  }
+  const customerId = await createPublicCustomer(body);
+  return reviewsRepo.createReview(Number(customerId), rawRating, content);
 }
 
 export async function publishReview(id, body) {
@@ -64,4 +78,29 @@ export async function publishReview(id, body) {
   const review = await reviewsRepo.publish(Number(id), Boolean(is_published));
   if (!review) throw notFound('Đánh giá không tồn tại');
   return review;
+}
+
+export async function deleteReview(id) {
+  const rid = Number(id);
+  if (!Number.isInteger(rid) || rid <= 0) throw badRequest('ID đánh giá không hợp lệ');
+  const deleted = await reviewsRepo.deleteReview(rid);
+  if (!deleted) throw notFound('Đánh giá không tồn tại');
+  return deleted;
+}
+
+export async function getReviewTranslations(id) {
+  const review = await reviewsRepo.findReviewById(Number(id));
+  if (!review) throw notFound('Đánh giá không tồn tại');
+  return reviewsRepo.getItemTranslations(Number(id));
+}
+
+export async function upsertReviewTranslation(id, lang, body) {
+  if (!SUPPORTED_LANGS.includes(lang) || lang === 'vi') {
+    throw badRequest('Ngôn ngữ không được hỗ trợ hoặc là ngôn ngữ gốc (vi)', 'UNSUPPORTED_LANG');
+  }
+  const review = await reviewsRepo.findReviewById(Number(id));
+  if (!review) throw notFound('Đánh giá không tồn tại');
+  const content = typeof body?.content === 'string' ? body.content.trim() : '';
+  if (!content) throw badRequest('Nội dung bản dịch là bắt buộc');
+  return reviewsRepo.upsertItemTranslation(Number(id), lang, content);
 }

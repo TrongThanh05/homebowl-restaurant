@@ -76,3 +76,35 @@ export async function getReservationDetail(userId, reservationId) {
   if (!r) throw forbidden('Đặt bàn không tồn tại hoặc không thuộc về bạn');
   return r;
 }
+
+export async function listCustomers(query = {}, repo = customerRepo) {
+  const page = Math.max(1, parseInt(query.page || '1', 10) || 1);
+  const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '20', 10) || 20));
+  const search = typeof query.search === 'string' && query.search.trim()
+    ? query.search.trim()
+    : null;
+
+  const [rows, total] = await Promise.all([
+    repo.listCustomers({ page, pageSize, search }),
+    repo.countCustomers(search),
+  ]);
+
+  const items = rows.map((row) => ({
+    id: row.id,
+    user_id: row.user_id,
+    full_name: row.full_name,
+    phone: row.phone,
+    email: row.email,
+    created_at: row.created_at,
+    reservation_count: row.reservation_count ?? 0,
+    last_visit: row.last_visit || null,
+    latest_review: row.latest_review_rating != null ? {
+      rating: row.latest_review_rating,
+      content: row.latest_review_content,
+      created_at: row.latest_review_at,
+      is_published: Boolean(row.latest_review_published),
+    } : null,
+  }));
+
+  return { items, meta: { page, pageSize, total } };
+}

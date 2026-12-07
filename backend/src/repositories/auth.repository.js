@@ -3,7 +3,7 @@
 import { getPool, sql } from '../config/database.js';
 
 const USER_SELECT = `
-  SELECT u.id, u.email, u.password_hash, u.role_id, u.is_active, u.avatar,
+  SELECT u.id, u.email, u.password_hash, u.role_id, u.is_active, u.avatar, u.must_change_password,
          r.name AS role_name,
          e.id AS employee_id, e.is_active AS employee_is_active,
          COALESCE(e.full_name, c.full_name) AS full_name
@@ -26,7 +26,7 @@ export async function findUserById(id) {
   const result = await pool.request()
     .input('id', sql.Int, id)
     .query(`
-      SELECT u.id, u.email, u.role_id, u.is_active, u.avatar,
+      SELECT u.id, u.email, u.password_hash, u.role_id, u.is_active, u.avatar, u.must_change_password,
              r.name AS role_name,
              e.id AS employee_id, e.is_active AS employee_is_active,
              COALESCE(e.full_name, c.full_name) AS full_name
@@ -37,6 +37,14 @@ export async function findUserById(id) {
       WHERE u.id = @id
     `);
   return result.recordset[0] || null;
+}
+
+export async function updateUserPassword(userId, passwordHash) {
+  const pool = await getPool();
+  await pool.request()
+    .input('userId', sql.Int, userId)
+    .input('hash', sql.NVarChar, passwordHash)
+    .query('UPDATE users SET password_hash = @hash, must_change_password = 0, updated_at = SYSDATETIME() WHERE id = @userId');
 }
 
 export async function createUser(email, passwordHash, roleId) {

@@ -7,6 +7,7 @@ import LoadingSpinner from '../components/LoadingSpinner.jsx';
 import AlertBox from '../components/AlertBox.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ConfirmModal from '../components/ConfirmModal.jsx';
+import Pagination from '../components/Pagination.jsx';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 function fmtDT(s) {
@@ -30,6 +31,8 @@ export default function CustomersPage() {
   const [tab, setTab]             = useState('reviews');
   const [reviews, setReviews]     = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [custMeta, setCustMeta]   = useState({ page: 1, pageSize: 20, total: 0 });
+  const [custPage, setCustPage]   = useState(1);
   const [loading, setLoading]     = useState(true);
   const [error, setError]         = useState('');
   const [search, setSearch]       = useState('');
@@ -46,21 +49,48 @@ export default function CustomersPage() {
       try {
         const [revRes, custRes] = await Promise.allSettled([
           adminApi.get('/reviews/all'),
-          adminApi.get('/customers'),
+          adminApi.get('/customers', {
+            params: {
+              page: custPage,
+              pageSize: 20,
+              search: search.trim() || undefined,
+            },
+          }),
         ]);
         if (!active) return;
-        setReviews(revRes.status === 'fulfilled'
-          ? (Array.isArray(revRes.value.data?.data) ? revRes.value.data.data : [])
-          : []);
-        setCustomers(custRes.status === 'fulfilled'
-          ? (Array.isArray(custRes.value.data?.data) ? custRes.value.data.data : [])
-          : []);
+
+        const errs = [];
+        if (revRes.status === 'fulfilled') {
+          setReviews(Array.isArray(revRes.value.data?.data) ? revRes.value.data.data : []);
+        } else {
+          setReviews([]);
+          errs.push(revRes.reason?.response?.data?.error?.message || revRes.reason?.message || 'Không tải được đánh giá');
+        }
+
+        if (custRes.status === 'fulfilled') {
+          const payload = custRes.value.data?.data;
+          if (Array.isArray(payload)) {
+            setCustomers(payload);
+            setCustMeta({ page: 1, pageSize: 20, total: payload.length });
+          } else {
+            setCustomers(Array.isArray(payload?.items) ? payload.items : []);
+            setCustMeta(payload?.meta || { page: custPage, pageSize: 20, total: 0 });
+          }
+        } else {
+          setCustomers([]);
+          setCustMeta({ page: custPage, pageSize: 20, total: 0 });
+          errs.push(custRes.reason?.response?.data?.error?.message || custRes.reason?.message || 'Không tải được danh sách khách hàng');
+        }
+
+        if (errs.length > 0) {
+          setError(errs.join(' — '));
+        }
       } catch (e) { if (active) setError(e.response?.data?.error?.message || e.message); }
       finally { if (active) setLoading(false); }
     }
     fetchAll();
     return () => { active = false; };
-  }, []);
+  }, [custPage, search]);
 
   useEffect(() => load(), [load]);
 
@@ -127,7 +157,7 @@ export default function CustomersPage() {
         <button className={`adm-filter-tab${tab === 'customers' ? ' active' : ''}`} onClick={() => setTab('customers')}>
           <i className="fas fa-users" style={{ marginRight: 6 }} />
           Khách hàng
-          <span className="adm-badge adm-badge--muted" style={{ marginLeft: 6 }}>{customers.length}</span>
+          <span className="adm-badge adm-badge--muted" style={{ marginLeft: 6 }}>{custMeta.total}</span>
         </button>
       </div>
 
@@ -228,57 +258,79 @@ export default function CustomersPage() {
           <div className="adm-card__header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <span className="adm-card__title">
               Khách hàng
-              <span className="adm-text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>({filteredCustomers.length})</span>
+              <span className="adm-text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>({custMeta.total})</span>
             </span>
             <div className="adm-search-wrap">
               <i className="fas fa-search adm-search-icon" />
               <input className="adm-input adm-input--search" placeholder="Tìm tên, email, SĐT..."
-                value={search} onChange={(e) => setSearch(e.target.value)} />
+                value={search} onChange={(e) => { setSearch(e.target.value); setCustPage(1); }} />
             </div>
           </div>
           {loading ? <LoadingSpinner /> : filteredCustomers.length === 0 ? (
             <EmptyState icon="fa-users" text="Không có khách hàng nào" />
           ) : (
-            <div className="adm-table-wrap">
-              <table className="adm-table">
-                <thead>
-                  <tr>
-                    <th>Khách hàng</th>
-                    <th>Điện thoại</th>
-                    <th style={{ textAlign: 'center' }}>Lần đặt bàn</th>
-                    <th>Lần cuối ghé</th>
-                    <th>Ngày tham gia</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredCustomers.map((c) => (
-                    <tr key={c.id}>
-                      <td>
-                        <div className="adm-avatar-chip">
-                          <div className="adm-avatar adm-avatar--sm">
-                            {(c.full_name || c.email || '?').charAt(0).toUpperCase()}
-                          </div>
-                          <div>
-                            <div style={{ fontWeight: 500 }}>{c.full_name || <span className="adm-text-muted">—</span>}</div>
-                            <div style={{ fontSize: 12, color: 'var(--adm-text-muted)' }}>{c.email}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td>{c.phone || <span className="adm-text-muted">—</span>}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span className="adm-badge adm-badge--info">{c.reservation_count ?? 0}</span>
-                      </td>
-                      <td className="adm-nowrap" style={{ fontSize: 13, color: 'var(--adm-text-muted)' }}>
-                        {c.last_visit ? new Date(c.last_visit).toLocaleDateString('vi-VN') : '—'}
-                      </td>
-                      <td className="adm-nowrap" style={{ fontSize: 13, color: 'var(--adm-text-muted)' }}>
-                        {fmtDT(c.created_at)}
-                      </td>
+            <>
+              <div className="adm-table-wrap">
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Khách hàng</th>
+                      <th>Điện thoại</th>
+                      <th style={{ textAlign: 'center' }}>Lần đặt bàn</th>
+                      <th>Lần cuối ghé</th>
+                      <th>Đánh giá gần nhất</th>
+                      <th>Ngày tham gia</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {filteredCustomers.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <div className="adm-avatar-chip">
+                            <div className="adm-avatar adm-avatar--sm">
+                              {(c.full_name || c.email || '?').charAt(0).toUpperCase()}
+                            </div>
+                            <div>
+                              <div style={{ fontWeight: 500 }}>{c.full_name || <span className="adm-text-muted">—</span>}</div>
+                              <div style={{ fontSize: 12, color: 'var(--adm-text-muted)' }}>{c.email || '—'}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>{c.phone || <span className="adm-text-muted">—</span>}</td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span className="adm-badge adm-badge--info">{c.reservation_count ?? 0}</span>
+                        </td>
+                        <td className="adm-nowrap" style={{ fontSize: 13, color: 'var(--adm-text-muted)' }}>
+                          {c.last_visit ? new Date(c.last_visit).toLocaleDateString('vi-VN') : '—'}
+                        </td>
+                        <td style={{ maxWidth: 220, fontSize: 13 }}>
+                          {c.latest_review ? (
+                            <div>
+                              <StarRow rating={c.latest_review.rating} />
+                              {c.latest_review.content && (
+                                <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200, color: 'var(--adm-text-muted)' }}
+                                  title={c.latest_review.content}>
+                                  {c.latest_review.content}
+                                </div>
+                              )}
+                            </div>
+                          ) : <span className="adm-text-muted">—</span>}
+                        </td>
+                        <td className="adm-nowrap" style={{ fontSize: 13, color: 'var(--adm-text-muted)' }}>
+                          {fmtDT(c.created_at)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                page={custMeta.page}
+                pageSize={custMeta.pageSize}
+                total={custMeta.total}
+                onPageChange={setCustPage}
+              />
+            </>
           )}
         </div>
       )}

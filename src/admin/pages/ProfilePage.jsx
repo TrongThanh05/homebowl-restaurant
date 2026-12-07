@@ -20,7 +20,7 @@ function getInitials(name) {
 }
 
 export default function ProfilePage() {
-  const { user }       = useAuth();
+  const { user, updateUser } = useAuth();
   const { lang, setLang } = useLanguage();
 
   // Change password form
@@ -34,7 +34,8 @@ export default function ProfilePage() {
     const e = {};
     if (!pwForm.current)       e.current = 'Nhập mật khẩu hiện tại';
     if (!pwForm.next)          e.next    = 'Nhập mật khẩu mới';
-    if (pwForm.next.length < 6) e.next   = 'Tối thiểu 6 ký tự';
+    else if (pwForm.next.length < 8) e.next = 'Mật khẩu mới phải có ít nhất 8 ký tự';
+    else if (pwForm.next === pwForm.current) e.next = 'Mật khẩu mới phải khác mật khẩu hiện tại';
     if (pwForm.next !== pwForm.confirm) e.confirm = 'Xác nhận không khớp';
     setPwErrors(e);
     return !Object.keys(e).length;
@@ -51,6 +52,9 @@ export default function ProfilePage() {
       });
       setPwMsg('Đổi mật khẩu thành công!');
       setPwForm({ current: '', next: '', confirm: '' });
+      if (user?.must_change_password) {
+        updateUser({ must_change_password: false });
+      }
     } catch (err) {
       setPwErr(err.response?.data?.error?.message || err.message || 'Đổi mật khẩu thất bại');
     } finally { setPwSaving(false); }
@@ -65,6 +69,12 @@ export default function ProfilePage() {
           <p className="adm-page-subtitle">Thông tin tài khoản, ngôn ngữ giao diện và bảo mật</p>
         </div>
       </div>
+
+      {user?.must_change_password && (
+        <AlertBox type="warning">
+          Bạn đang sử dụng mật khẩu tạm. Vui lòng đổi mật khẩu mới để tiếp tục sử dụng hệ thống.
+        </AlertBox>
+      )}
 
       <div className="adm-row" style={{ gap: 24, alignItems: 'flex-start' }}>
         {/* Left: profile card */}
@@ -177,7 +187,7 @@ export default function ProfilePage() {
                         onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
                         disabled={pwSaving}
                         autoComplete="new-password"
-                        placeholder="Tối thiểu 6 ký tự"
+                        placeholder="Tối thiểu 8 ký tự"
                       />
                       {pwErrors.next && <div className="adm-error-msg">{pwErrors.next}</div>}
                     </div>
@@ -207,14 +217,6 @@ export default function ProfilePage() {
                   </button>
                 </div>
               </form>
-
-              <div className="adm-alert adm-alert--info" style={{ marginTop: 20 }}>
-                <i className="fas fa-info-circle" style={{ marginTop: 2 }} />
-                <span style={{ fontSize: 13 }}>
-                  Nếu endpoint <code>/api/auth/change-password</code> chưa được backend hỗ trợ,
-                  thao tác này sẽ trả về lỗi 404. Liên hệ quản trị viên hệ thống để bật tính năng này.
-                </span>
-              </div>
             </div>
           </div>
 

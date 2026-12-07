@@ -125,3 +125,29 @@ export async function upsertItemTranslation(reviewId, langCode, content) {
     throw err;
   }
 }
+
+export async function findReviewById(id) {
+  const pool = await getPool();
+  const result = await pool.request().input('id', sql.Int, id).query('SELECT * FROM reviews WHERE id = @id');
+  return result.recordset[0] || null;
+}
+
+export async function deleteReview(id) {
+  const pool = await getPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    const check = await new sql.Request(tx).input('id', sql.Int, id).query('SELECT id FROM reviews WHERE id = @id');
+    if (!check.recordset[0]) {
+      await tx.rollback();
+      return null;
+    }
+    await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM reviews_translations WHERE review_id = @id');
+    await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM reviews WHERE id = @id');
+    await tx.commit();
+    return { deleted: true, id };
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}

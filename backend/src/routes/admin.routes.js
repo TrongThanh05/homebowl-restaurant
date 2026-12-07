@@ -7,6 +7,7 @@ import {
   dashboardSummary,
   listUsers,
   updateUser,
+  resetUserPassword,
   listRoles,
   listAdminMenuItems,
 } from '../controllers/admin.controller.js';
@@ -19,6 +20,7 @@ router.get('/admin/dashboard', authenticate, requireRole('MANAGER', 'ADMIN'), da
 // User management – ADMIN only
 router.get('/admin/users', authenticate, requireRole('ADMIN'), listUsers);
 router.patch('/admin/users/:id', authenticate, requireRole('ADMIN'), updateUser);
+router.post('/admin/users/:id/reset-password', authenticate, requireRole('ADMIN'), resetUserPassword);
 
 // Roles list – ADMIN only (dùng khi tạo/sửa nhân viên)
 router.get('/admin/roles', authenticate, requireRole('ADMIN'), listRoles);

@@ -67,3 +67,23 @@ export async function upsertItemTranslation(id, lang, body) {
   const res = await adminApi.patch(`/menu-items/${id}/translations/${lang}`, body);
   return res.data?.data;
 }
+
+export async function getItemRecipe(id) {
+  const res = await adminApi.get(`/menu-items/${id}/recipe`);
+  return res.data?.data ?? [];
+}
+
+export async function updateItemRecipe(id, items) {
+  const res = await adminApi.put(`/menu-items/${id}/recipe`, { items });
+  return res.data?.data ?? [];
+}
+
+export async function getWebsiteMenuItems() {
+  const res = await adminApi.get('/website-menu-items');
+  return res.data?.data ?? [];
+}
+
+export async function setWebsiteMenuSection(section, items) {
+  const res = await adminApi.put(`/website-menu-items/${section}`, { items });
+  return res.data?.data ?? [];
+}

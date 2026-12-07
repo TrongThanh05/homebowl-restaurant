@@ -19,12 +19,31 @@ export async function unsubscribe(email) {
   return result || { message: 'Email không tồn tại trong danh sách' };
 }
 
-export async function listSubscribers(query) {
+export async function listSubscribers(query = {}) {
   const page = Math.max(1, parseInt(query.page || '1', 10));
-  const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '10', 10)));
+  const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '20', 10)));
+  const search = query.search?.trim() || null;
+  const isActive = query.status === 'active' ? true : (query.status === 'inactive' ? false : null);
   const [items, total] = await Promise.all([
-    newsletterRepo.listSubscribers(page, pageSize),
-    newsletterRepo.countSubscribers(),
+    newsletterRepo.listSubscribers({ search, isActive, page, pageSize }),
+    newsletterRepo.countSubscribers({ search, isActive }),
   ]);
   return { items, meta: { page, pageSize, total } };
+}
+
+export async function exportSubscribersCsv(query = {}) {
+  const search = query.search?.trim() || null;
+  const isActive = query.status === 'active' ? true : (query.status === 'inactive' ? false : null);
+  const items = await newsletterRepo.listSubscribers({ search, isActive, page: 1, pageSize: 10000 });
+  const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = ['id,email,subscribed_at,is_active'];
+  for (const s of items) {
+    lines.push([
+      escape(s.id),
+      escape(s.email),
+      escape(s.subscribed_at instanceof Date ? s.subscribed_at.toISOString() : s.subscribed_at),
+      escape(s.is_active ? 'active' : 'inactive'),
+    ].join(','));
+  }
+  return lines.join('\r\n');
 }

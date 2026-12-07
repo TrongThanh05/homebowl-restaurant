@@ -5,7 +5,7 @@ import { useLanguage } from '../i18n/languageContext';
 import SignUpSection from '../components/common/SignUpSection';
 import VideoModal from '../components/common/VideoModal';
 import VideoSection from '../components/common/VideoSection';
-import { getEmployees } from '../services/employeeService';
+import { getChefs } from '../services/employeeService';
 
 const CHEF_DEFAULT_AVATARS = ['avatar-02.jpg', 'avatar-03.jpg', 'avatar-05.jpg'];
 
@@ -27,8 +27,7 @@ export default function About() {
 
     async function fetchChefs() {
       try {
-        const data = await getEmployees({
-          role: 'chef',
+        const data = await getChefs({
           lang,
           signal: controller.signal,
         });

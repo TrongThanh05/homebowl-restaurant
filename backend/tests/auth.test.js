@@ -213,6 +213,10 @@ function makeTestHarness() {
     async findUserById(id) {
       return users.find((u) => u.id === Number(id)) || null;
     },
+    async updateUserPassword(id, hash) {
+      const u = users.find((x) => x.id === Number(id));
+      if (u) u.password_hash = hash;
+    },
     async findRoleByName(name) {
       return roles.find((r) => r.name === name) || null;
     },
@@ -458,4 +462,62 @@ test('POST /api/auth/register bỏ qua role từ frontend và luôn tạo CUSTOM
   assert.equal(res.statusCode, 201);
   assert.equal(res.json.data.role, 'CUSTOMER');
   assert.equal(res.json.data.roleName, 'CUSTOMER');
+});
+
+test('POST /api/auth/change-password: yêu cầu đăng nhập, validate và đổi mật khẩu thành công', async () => {
+  const { router } = makeTestHarness();
+
+  // Chưa đăng nhập -> 401
+  const unauth = await dispatch(router, 'POST', '/api/auth/change-password', {
+    current_password: 'Demo@123',
+    new_password: 'NewPassword123',
+  });
+  assert.equal(unauth.statusCode, 401);
+
+  const loginRes = await dispatch(router, 'POST', '/api/auth/login', {
+    email: 'waiter@restaurant.demo',
+    password: 'Demo@123',
+  });
+  const token = loginRes.json.data.token;
+
+  // Mật khẩu mới < 8 ký tự -> 400
+  const shortPw = await dispatch(router, 'POST', '/api/auth/change-password', {
+    current_password: 'Demo@123',
+    new_password: 'short',
+  }, { authorization: `Bearer ${token}` });
+  assert.equal(shortPw.statusCode, 400);
+
+  // Sai mật khẩu hiện tại -> 400
+  const wrongCurrent = await dispatch(router, 'POST', '/api/auth/change-password', {
+    current_password: 'WrongPassword',
+    new_password: 'NewPassword123',
+  }, { authorization: `Bearer ${token}` });
+  assert.equal(wrongCurrent.statusCode, 400);
+
+  // Trùng mật khẩu cũ -> 400
+  const samePw = await dispatch(router, 'POST', '/api/auth/change-password', {
+    current_password: 'Demo@123',
+    new_password: 'Demo@123',
+  }, { authorization: `Bearer ${token}` });
+  assert.equal(samePw.statusCode, 400);
+
+  // Hợp lệ -> 200 và đăng nhập bằng mật khẩu mới thành công
+  const ok = await dispatch(router, 'POST', '/api/auth/change-password', {
+    current_password: 'Demo@123',
+    new_password: 'NewPassword123',
+  }, { authorization: `Bearer ${token}` });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json.success, true);
+
+  const loginOld = await dispatch(router, 'POST', '/api/auth/login', {
+    email: 'waiter@restaurant.demo',
+    password: 'Demo@123',
+  });
+  assert.equal(loginOld.statusCode, 401);
+
+  const loginNew = await dispatch(router, 'POST', '/api/auth/login', {
+    email: 'waiter@restaurant.demo',
+    password: 'NewPassword123',
+  });
+  assert.equal(loginNew.statusCode, 200);
 });

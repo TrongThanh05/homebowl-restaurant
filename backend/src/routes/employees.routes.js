@@ -10,15 +10,19 @@ import {
   createEmployee,
   updateEmployee,
   deactivateEmployee,
+  getEmployeeTranslations,
+  upsertEmployeeTranslation,
 } from '../controllers/employees.controller.js';
 
 const router = createRouter();
 
 router.get('/employees/chefs', listChefs);
 router.get('/chefs', listChefs);
-router.get('/employees', listEmployees);
+router.get('/employees', authenticate, requireRole('MANAGER', 'ADMIN'), listEmployees);
 router.get('/employees/all', authenticate, requireRole('MANAGER', 'ADMIN'), listEmployees);
-router.get('/employees/:id', getEmployee);
+router.get('/employees/:id', authenticate, requireRole('MANAGER', 'ADMIN'), getEmployee);
+router.get('/employees/:id/translations', authenticate, requireRole('MANAGER', 'ADMIN'), getEmployeeTranslations);
+router.patch('/employees/:id/translations/:lang', authenticate, requireRole('MANAGER', 'ADMIN'), upsertEmployeeTranslation);
 router.post('/employees', authenticate, requireRole('ADMIN'), createEmployee);
 router.patch('/employees/:id', authenticate, requireRole('MANAGER', 'ADMIN'), updateEmployee);
 router.delete('/employees/:id', authenticate, requireRole('ADMIN'), deactivateEmployee);

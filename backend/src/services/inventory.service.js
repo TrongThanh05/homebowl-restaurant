@@ -66,12 +66,16 @@ export async function listMovements(query) {
 }
 
 export async function createMovement(body, user) {
-  const { ingredient_id, supplier_id, type, quantity, unit_cost } = body;
+  const { ingredient_id, supplier_id, type, quantity, unit_cost, note } = body;
   if (!ingredient_id) throw badRequest('ingredient_id là bắt buộc');
   if (!type || !VALID_MOVEMENT_TYPES.includes(type)) {
     throw badRequest(`Loại phiếu không hợp lệ. Các giá trị hợp lệ: ${VALID_MOVEMENT_TYPES.join(', ')}`);
   }
-  if (type !== 'ADJUST' && (!quantity || Number(quantity) <= 0)) {
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty) || qty === 0) {
+    throw badRequest('Số lượng phải khác 0');
+  }
+  if (type !== 'ADJUST' && qty <= 0) {
     throw badRequest('Số lượng phải lớn hơn 0');
   }
 
@@ -83,8 +87,9 @@ export async function createMovement(body, user) {
     Number(ingredient_id),
     supplier_id ? Number(supplier_id) : null,
     type,
-    Number(quantity),
+    qty,
     unit_cost ? Number(unit_cost) : null,
-    createdBy
+    createdBy,
+    note?.trim() || null
   );
 }

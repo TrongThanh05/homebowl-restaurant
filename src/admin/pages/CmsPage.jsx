@@ -8,6 +8,8 @@ import AlertBox from '../components/AlertBox.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ConfirmModal from '../components/ConfirmModal.jsx';
 import BilingualTabs from '../components/BilingualTabs.jsx';
+import ImageUploadField from '../components/ImageUploadField.jsx';
+import Pagination from '../components/Pagination.jsx';
 import { resolveImage } from '../utils/adminFormat.js';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -28,6 +30,7 @@ function BlogModal({ post, onSave, onClose }) {
   });
   const [err, setErr]       = useState('');
   const [saving, setSaving] = useState(false);
+  const [langTab, setLangTab] = useState('vi');
 
   async function handleSave() {
     if (!viForm.title.trim()) { setErr('Tiêu đề (VI) là bắt buộc'); return; }
@@ -48,13 +51,19 @@ function BlogModal({ post, onSave, onClose }) {
         savedId = res.data?.data?.id;
       }
       // Save EN translation if provided
+      let translationWarning = '';
       if (savedId && (enForm.title.trim() || enForm.content.trim())) {
-        await adminApi.put(`/blog-posts/${savedId}/translations/en`, {
-          title: enForm.title.trim() || viForm.title.trim(),
-          content: enForm.content.trim() || null,
-        }).catch(() => {}); // best-effort
+        try {
+          await adminApi.patch(`/blog-posts/${savedId}/translations/en`, {
+            title: enForm.title.trim() || viForm.title.trim(),
+            content: enForm.content.trim() || null,
+          });
+        } catch (trErr) {
+          const msg = trErr.response?.data?.error?.message || trErr.message;
+          translationWarning = `Đã lưu bài viết tiếng Việt, nhưng lưu bản dịch tiếng Anh thất bại: ${msg}`;
+        }
       }
-      onSave();
+      onSave(translationWarning);
     } catch (e) { setErr(e.response?.data?.error?.message || e.message); }
     finally { setSaving(false); }
   }
@@ -79,12 +88,13 @@ function BlogModal({ post, onSave, onClose }) {
           onChange={(e) => setVI({ ...viForm, content: e.target.value })}
           disabled={saving} style={{ resize: 'vertical' }} />
       </div>
-      <div className="adm-form-group">
-        <label className="adm-label">URL ảnh bìa</label>
-        <input className="adm-input" value={viForm.image_url}
-          onChange={(e) => setVI({ ...viForm, image_url: e.target.value })}
-          disabled={saving} placeholder="https://..." />
-      </div>
+      <ImageUploadField
+        label="Ảnh bìa bài viết"
+        value={viForm.image_url}
+        onChange={(url) => setVI({ ...viForm, image_url: url })}
+        disabled={saving}
+        placeholder="https://... hoặc tải ảnh"
+      />
       <label className="adm-toggle-label">
         <div
           className={`adm-toggle${viForm.is_published ? ' adm-toggle--on' : ''}`}
@@ -128,7 +138,12 @@ function BlogModal({ post, onSave, onClose }) {
         </div>
         <div className="adm-modal__body">
           {err && <AlertBox type="error">{err}</AlertBox>}
-          <BilingualTabs viContent={viContent} enContent={enContent} />
+          <BilingualTabs
+            activeTab={langTab}
+            onChange={setLangTab}
+            viContent={viContent}
+            enContent={enContent}
+          />
         </div>
         <div className="adm-modal__footer">
           <button className="adm-btn adm-btn--outline" onClick={onClose} disabled={saving}>Hủy</button>
@@ -210,12 +225,13 @@ function EventModal({ event, onSave, onClose }) {
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               disabled={saving} style={{ resize: 'vertical' }} />
           </div>
-          <div className="adm-form-group">
-            <label className="adm-label">URL ảnh</label>
-            <input className="adm-input" value={form.image_url}
-              onChange={(e) => setForm({ ...form, image_url: e.target.value })}
-              disabled={saving} placeholder="https://..." />
-          </div>
+          <ImageUploadField
+            label="Ảnh sự kiện"
+            value={form.image_url}
+            onChange={(url) => setForm({ ...form, image_url: url })}
+            disabled={saving}
+            placeholder="https://... hoặc tải ảnh"
+          />
           <label className="adm-toggle-label">
             <div
               className={`adm-toggle${form.is_published ? ' adm-toggle--on' : ''}`}
@@ -325,20 +341,133 @@ function SettingsTab() {
   );
 }
 
+// ── Gallery Modal ─────────────────────────────────────────────────────────────
+function GalleryModal({ image, categories, onSave, onClose }) {
+  const [form, setForm] = useState({
+    title: image?.title || '',
+    image_url: image?.image_url || '',
+    thumb_url: image?.thumb_url || '',
+    sort_order: String(image?.sort_order ?? 0),
+    is_visible: image?.is_visible ?? true,
+    en_title: '',
+    category_ids: Array.isArray(image?.category_ids) ? image.category_ids : [],
+  });
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function handleSave() {
+    if (!form.image_url.trim()) { setErr('URL ảnh là bắt buộc'); return; }
+    setSaving(true); setErr('');
+    try {
+      const payload = {
+        title: form.title.trim() || null,
+        image_url: form.image_url.trim(),
+        thumb_url: (form.thumb_url || form.image_url).trim(),
+        sort_order: Number(form.sort_order) || 0,
+        is_visible: form.is_visible,
+      };
+      let savedId = image?.id;
+      if (image) {
+        await adminApi.patch(`/gallery/${image.id}`, payload);
+      } else {
+        const res = await adminApi.post('/gallery', payload);
+        savedId = res.data?.data?.id;
+      }
+      if (savedId) {
+        await adminApi.put(`/gallery/${savedId}/categories`, { category_ids: form.category_ids });
+        if (form.en_title.trim()) {
+          await adminApi.patch(`/gallery/${savedId}/translations/en`, { title: form.en_title.trim() });
+        }
+      }
+      onSave();
+    } catch (e) { setErr(e.response?.data?.error?.message || e.message); }
+    finally { setSaving(false); }
+  }
+
+  return (
+    <div className="adm-modal-backdrop">
+      <div className="adm-modal" style={{ maxWidth: 520 }}>
+        <div className="adm-modal__header">
+          <span className="adm-modal__title">{image ? 'Sửa ảnh thư viện' : 'Thêm ảnh thư viện'}</span>
+          <button className="adm-modal__close" onClick={onClose}>×</button>
+        </div>
+        <div className="adm-modal__body">
+          {err && <AlertBox type="error">{err}</AlertBox>}
+          <div className="adm-form-group">
+            <label className="adm-label">Tiêu đề (VI)</label>
+            <input className="adm-input" value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })} disabled={saving} />
+          </div>
+          <div className="adm-form-group">
+            <label className="adm-label">Tiêu đề (EN)</label>
+            <input className="adm-input" value={form.en_title}
+              onChange={(e) => setForm({ ...form, en_title: e.target.value })} disabled={saving} />
+          </div>
+          <ImageUploadField
+            label="Ảnh thư viện *"
+            value={form.image_url}
+            onChange={(url) => setForm({ ...form, image_url: url, thumb_url: form.thumb_url || url })}
+            disabled={saving}
+          />
+          <div className="adm-form-group">
+            <label className="adm-label">Danh mục ảnh</label>
+            <div className="d-flex flex-wrap adm-gap-2">
+              {(categories || []).map((c) => (
+                <label key={c.id} className="d-flex align-items-center adm-gap-1" style={{ fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={form.category_ids.includes(c.id)}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                        ? [...form.category_ids, c.id]
+                        : form.category_ids.filter((x) => x !== c.id);
+                      setForm({ ...form, category_ids: next });
+                    }}
+                    disabled={saving}
+                  />
+                  <span>{c.name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="adm-modal__footer">
+          <button className="adm-btn adm-btn--outline" onClick={onClose} disabled={saving}>Hủy</button>
+          <button className="adm-btn adm-btn--primary" onClick={handleSave} disabled={saving}>
+            {saving ? 'Đang lưu...' : 'Lưu ảnh'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function CmsPage() {
   const [tab, setTab]           = useState('blog');
   const [posts, setPosts]       = useState([]);
+  const [blogCats, setBlogCats] = useState([]);
+  const [comments, setComments] = useState([]);
   const [events, setEvents]     = useState([]);
   const [gallery, setGallery]   = useState([]);
-  const [newsletter, setNewsletter] = useState([]);
+  const [galleryCats, setGalleryCats] = useState([]);
+  const [reviews, setReviews]   = useState([]);
+  const [newsletter, setNewsletter] = useState({ items: [], meta: { total: 0 } });
+  const [newsPage, setNewsPage] = useState(1);
+  const [newsSearch, setNewsSearch] = useState('');
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState('');
+  const [warn, setWarn]         = useState('');
   const [search, setSearch]     = useState('');
-  const [modal, setModal]       = useState(null); // 'blog' | 'event'
+  const [modal, setModal]       = useState(null); // 'blog' | 'event' | 'gallery'
   const [editing, setEditing]   = useState(null);
   const [confirm, setConfirm]   = useState(null);
   const [acting, setActing]     = useState(false);
+
+  // Quick category create forms
+  const [newBlogCat, setNewBlogCat] = useState({ name: '', en_name: '' });
+  const [newGalCat, setNewGalCat] = useState({ name: '', slug: '', en_name: '' });
+  const [reviewEnMap, setReviewEnMap] = useState({});
 
   const load = useCallback(() => {
     let active = true;
@@ -349,14 +478,30 @@ export default function CmsPage() {
         adminApi.get('/blog-posts'),
         adminApi.get('/events/all'),
         adminApi.get('/gallery/all'),
-        adminApi.get('/newsletter-subscribers'),
+        adminApi.get('/newsletter-subscribers', {
+          params: { page: newsPage, pageSize: 15, ...(newsSearch.trim() ? { search: newsSearch.trim() } : {}) },
+        }),
+        adminApi.get('/blog-categories'),
+        adminApi.get('/blog-comments', { params: { status: 'all', pageSize: 50 } }),
+        adminApi.get('/gallery-categories'),
+        adminApi.get('/reviews/all', { params: { pageSize: 50 } }),
       ]);
       if (!active) return;
-      const [blogRes, eventRes, galleryRes, newsRes] = results;
+      const [blogRes, eventRes, galleryRes, newsRes, bCatRes, cmtRes, gCatRes, revRes] = results;
       setPosts(blogRes.status  === 'fulfilled' ? (Array.isArray(blogRes.value.data?.data)    ? blogRes.value.data.data    : []) : []);
       setEvents(eventRes.status === 'fulfilled' ? (Array.isArray(eventRes.value.data?.data)   ? eventRes.value.data.data   : []) : []);
       setGallery(galleryRes.status === 'fulfilled' ? (Array.isArray(galleryRes.value.data?.data) ? galleryRes.value.data.data : []) : []);
-      setNewsletter(newsRes.status === 'fulfilled' ? (Array.isArray(newsRes.value.data?.data)   ? newsRes.value.data.data   : []) : []);
+      if (newsRes.status === 'fulfilled') {
+        const nd = newsRes.value.data?.data;
+        setNewsletter(Array.isArray(nd) ? { items: nd, meta: { total: nd.length } } : (nd || { items: [], meta: { total: 0 } }));
+      } else {
+        setNewsletter({ items: [], meta: { total: 0 } });
+      }
+      setBlogCats(bCatRes.status === 'fulfilled' ? (Array.isArray(bCatRes.value.data?.data) ? bCatRes.value.data.data : []) : []);
+      setComments(cmtRes.status === 'fulfilled' ? (cmtRes.value.data?.data?.items || []) : []);
+      setGalleryCats(gCatRes.status === 'fulfilled' ? (Array.isArray(gCatRes.value.data?.data) ? gCatRes.value.data.data : []) : []);
+      setReviews(revRes.status === 'fulfilled' ? (revRes.value.data?.data?.items || []) : []);
+
       if (results.every((r) => r.status === 'rejected')) {
         setError(results[0].reason?.response?.data?.error?.message || results[0].reason?.message || 'Không tải được nội dung CMS');
       }
@@ -364,12 +509,16 @@ export default function CmsPage() {
     }
     fetchAll();
     return () => { active = false; };
-  }, []);
+  }, [newsPage, newsSearch]);
 
   useEffect(() => load(), [load]);
 
   function closeModal() { setModal(null); setEditing(null); }
-  function afterSave()  { closeModal(); load(); }
+  function afterSave(warningMsg = '') {
+    setWarn(warningMsg || '');
+    closeModal();
+    load();
+  }
 
   async function handleDeleteBlog() {
     if (!confirm) return;
@@ -383,6 +532,115 @@ export default function CmsPage() {
     } finally { setActing(false); }
   }
 
+  async function handleCreateBlogCat(e) {
+    e.preventDefault();
+    if (!newBlogCat.name.trim()) return;
+    try {
+      const res = await adminApi.post('/blog-categories', { name: newBlogCat.name.trim() });
+      const cid = res.data?.data?.id;
+      if (cid && newBlogCat.en_name.trim()) {
+        await adminApi.patch(`/blog-categories/${cid}/translations/en`, { name: newBlogCat.en_name.trim() });
+      }
+      setNewBlogCat({ name: '', en_name: '' });
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleDeleteBlogCat(id) {
+    try {
+      await adminApi.delete(`/blog-categories/${id}`);
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleModerateComment(id, isApproved) {
+    try {
+      await adminApi.patch(`/blog-comments/${id}/approve`, { is_approved: isApproved });
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleDeleteComment(id) {
+    try {
+      await adminApi.delete(`/blog-comments/${id}`);
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleCreateGalleryCat(e) {
+    e.preventDefault();
+    if (!newGalCat.name.trim() || !newGalCat.slug.trim()) return;
+    try {
+      const res = await adminApi.post('/gallery-categories', { name: newGalCat.name.trim(), slug: newGalCat.slug.trim() });
+      const cid = res.data?.data?.id;
+      if (cid && newGalCat.en_name.trim()) {
+        await adminApi.patch(`/gallery-categories/${cid}/translations/en`, { name: newGalCat.en_name.trim() });
+      }
+      setNewGalCat({ name: '', slug: '', en_name: '' });
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleDeleteGalleryCat(id) {
+    try {
+      await adminApi.delete(`/gallery-categories/${id}`);
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleDeleteGalleryImage(id) {
+    try {
+      await adminApi.delete(`/gallery/${id}`);
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handlePublishReview(id, isPublished) {
+    try {
+      await adminApi.patch(`/reviews/${id}/publish`, { is_published: isPublished });
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleSaveReviewEn(id) {
+    const content = (reviewEnMap[id] || '').trim();
+    if (!content) return;
+    try {
+      await adminApi.patch(`/reviews/${id}/translations/en`, { content });
+      setWarn('');
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleDeleteReview(id) {
+    try {
+      await adminApi.delete(`/reviews/${id}`);
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleUnsubscribe(email) {
+    try {
+      await adminApi.delete(`/newsletter-subscribers/${encodeURIComponent(email)}`);
+      load();
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
+  async function handleExportNewsletterCsv() {
+    try {
+      const res = await adminApi.get('/newsletter-subscribers/export', {
+        params: newsSearch.trim() ? { search: newsSearch.trim() } : undefined,
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'newsletter-subscribers.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) { setError(err.response?.data?.error?.message || err.message); }
+  }
+
   // Filter helpers
   const filteredPosts = posts.filter((p) =>
     !search || p.title?.toLowerCase().includes(search.toLowerCase())
@@ -393,10 +651,12 @@ export default function CmsPage() {
 
   const TABS = [
     { key: 'blog',       label: 'Blog',         icon: 'fa-blog',           count: posts.length },
-    { key: 'events',     label: 'Sự kiện',       icon: 'fa-calendar-alt',  count: events.length },
-    { key: 'gallery',    label: 'Thư viện ảnh',  icon: 'fa-images',         count: gallery.length },
-    { key: 'settings',   label: 'Cài đặt',       icon: 'fa-cog',            count: null },
-    { key: 'newsletter', label: 'Newsletter',    icon: 'fa-envelope',       count: newsletter.length },
+    { key: 'comments',   label: 'Bình luận',    icon: 'fa-comments',       count: comments.length },
+    { key: 'events',     label: 'Sự kiện',      icon: 'fa-calendar-alt',   count: events.length },
+    { key: 'gallery',    label: 'Thư viện ảnh', icon: 'fa-images',         count: gallery.length },
+    { key: 'reviews',    label: 'Đánh giá',     icon: 'fa-star',           count: reviews.length },
+    { key: 'settings',   label: 'Cài đặt',      icon: 'fa-cog',            count: null },
+    { key: 'newsletter', label: 'Newsletter',   icon: 'fa-envelope',       count: newsletter.meta?.total ?? newsletter.items?.length ?? 0 },
   ];
 
   return (
@@ -405,7 +665,7 @@ export default function CmsPage() {
       <div className="adm-page-header">
         <div className="adm-page-header__left">
           <h1 className="adm-page-title">Nội dung website</h1>
-          <p className="adm-page-subtitle">Quản lý blog, sự kiện, thư viện ảnh và cài đặt chung</p>
+          <p className="adm-page-subtitle">Quản lý blog, bình luận, sự kiện, thư viện ảnh, đánh giá và cài đặt chung</p>
         </div>
         <div className="adm-page-header__actions">
           {tab === 'blog' && (
@@ -418,10 +678,16 @@ export default function CmsPage() {
               <i className="fas fa-plus" /> Thêm sự kiện
             </button>
           )}
+          {tab === 'gallery' && (
+            <button className="adm-btn adm-btn--primary" onClick={() => { setEditing(null); setModal('gallery'); }}>
+              <i className="fas fa-plus" /> Thêm ảnh
+            </button>
+          )}
         </div>
       </div>
 
       {error && <AlertBox type="error">{error}</AlertBox>}
+      {warn && <AlertBox type="warning">{warn}</AlertBox>}
 
       {/* Tabs */}
       <div className="adm-filter-tabs adm-mb-4" style={{ flexWrap: 'wrap' }}>
@@ -439,7 +705,31 @@ export default function CmsPage() {
 
       {/* ── BLOG TAB ── */}
       {tab === 'blog' && (
-        <div className="adm-card">
+        <div>
+          <div className="adm-card mb-4">
+            <div className="adm-card__header">
+              <span className="adm-card__title">Danh mục Blog ({blogCats.length})</span>
+            </div>
+            <div className="adm-card__body">
+              <form onSubmit={handleCreateBlogCat} className="d-flex flex-wrap adm-gap-2 mb-3">
+                <input className="adm-input" style={{ maxWidth: 200 }} placeholder="Tên danh mục (VI)"
+                  value={newBlogCat.name} onChange={(e) => setNewBlogCat({ ...newBlogCat, name: e.target.value })} />
+                <input className="adm-input" style={{ maxWidth: 200 }} placeholder="Tên tiếng Anh (EN)"
+                  value={newBlogCat.en_name} onChange={(e) => setNewBlogCat({ ...newBlogCat, en_name: e.target.value })} />
+                <button type="submit" className="adm-btn adm-btn--outline adm-btn--sm">Thêm danh mục</button>
+              </form>
+              <div className="d-flex flex-wrap adm-gap-2">
+                {blogCats.map((c) => (
+                  <span key={c.id} className="adm-badge adm-badge--muted d-inline-flex align-items-center adm-gap-1">
+                    {c.name}
+                    <button type="button" className="btn btn-link p-0 text-danger" style={{ fontSize: 12 }} onClick={() => handleDeleteBlogCat(c.id)}>×</button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="adm-card">
           <div className="adm-card__header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <span className="adm-card__title">Bài viết
               <span className="adm-text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>({filteredPosts.length})</span>
@@ -506,6 +796,7 @@ export default function CmsPage() {
               </table>
             </div>
           )}
+          </div>
         </div>
       )}
 
@@ -574,35 +865,183 @@ export default function CmsPage() {
 
       {/* ── GALLERY TAB ── */}
       {tab === 'gallery' && (
-        <div className="adm-card">
-          <div className="adm-card__header">
-            <span className="adm-card__title">Thư viện ảnh
-              <span className="adm-text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>({gallery.length})</span>
-            </span>
-          </div>
-          {loading ? <LoadingSpinner /> : gallery.length === 0 ? (
-            <EmptyState icon="fa-images" text="Chưa có ảnh nào trong thư viện" />
-          ) : (
+        <div>
+          <div className="adm-card mb-4">
+            <div className="adm-card__header">
+              <span className="adm-card__title">Danh mục thư viện ảnh ({galleryCats.length})</span>
+            </div>
             <div className="adm-card__body">
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 12 }}>
-                {gallery.map((img) => (
-                  <div key={img.id} style={{ borderRadius: 8, overflow: 'hidden', background: 'var(--adm-bg)',
-                    border: '1px solid var(--adm-border)', position: 'relative' }}>
-                    <img
-                      src={resolveImage(img.image_url || img.url)}
-                      alt={img.caption || img.alt_text || ''}
-                      style={{ width: '100%', height: 100, objectFit: 'cover', display: 'block' }}
-                      onError={(e) => { e.target.src = ''; e.target.style.background = '#eee'; }}
-                    />
-                    {img.caption && (
-                      <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--adm-text-muted)',
-                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {img.caption}
-                      </div>
-                    )}
-                  </div>
+              <form onSubmit={handleCreateGalleryCat} className="d-flex flex-wrap adm-gap-2 mb-3">
+                <input className="adm-input" style={{ maxWidth: 180 }} placeholder="Tên danh mục (VI)"
+                  value={newGalCat.name} onChange={(e) => setNewGalCat({ ...newGalCat, name: e.target.value })} />
+                <input className="adm-input" style={{ maxWidth: 140 }} placeholder="Slug (vd: food)"
+                  value={newGalCat.slug} onChange={(e) => setNewGalCat({ ...newGalCat, slug: e.target.value })} />
+                <input className="adm-input" style={{ maxWidth: 180 }} placeholder="Tên tiếng Anh (EN)"
+                  value={newGalCat.en_name} onChange={(e) => setNewGalCat({ ...newGalCat, en_name: e.target.value })} />
+                <button type="submit" className="adm-btn adm-btn--outline adm-btn--sm">Thêm danh mục</button>
+              </form>
+              <div className="d-flex flex-wrap adm-gap-2">
+                {galleryCats.map((c) => (
+                  <span key={c.id} className="adm-badge adm-badge--muted d-inline-flex align-items-center adm-gap-1">
+                    {c.name} ({c.slug})
+                    <button type="button" className="btn btn-link p-0 text-danger" style={{ fontSize: 12 }} onClick={() => handleDeleteGalleryCat(c.id)}>×</button>
+                  </span>
                 ))}
               </div>
+            </div>
+          </div>
+
+          <div className="adm-card">
+            <div className="adm-card__header">
+              <span className="adm-card__title">Thư viện ảnh
+                <span className="adm-text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>({gallery.length})</span>
+              </span>
+            </div>
+            {loading ? <LoadingSpinner /> : gallery.length === 0 ? (
+              <EmptyState icon="fa-images" text="Chưa có ảnh nào trong thư viện" />
+            ) : (
+              <div className="adm-card__body">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 12 }}>
+                  {gallery.map((img) => (
+                    <div key={img.id} style={{ borderRadius: 8, overflow: 'hidden', background: 'var(--adm-bg)',
+                      border: '1px solid var(--adm-border)', position: 'relative' }}>
+                      <img
+                        src={resolveImage(img.image_url || img.url)}
+                        alt={img.title || img.caption || ''}
+                        style={{ width: '100%', height: 110, objectFit: 'cover', display: 'block' }}
+                        onError={(e) => { e.target.src = ''; e.target.style.background = '#eee'; }}
+                      />
+                      <div style={{ padding: '6px 8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                        <span style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {img.title || img.caption || `#${img.id}`}
+                        </span>
+                        <div className="d-flex adm-gap-1">
+                          <button type="button" className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => { setEditing(img); setModal('gallery'); }}>Sửa</button>
+                          <button type="button" className="adm-btn adm-btn--danger adm-btn--sm" onClick={() => handleDeleteGalleryImage(img.id)}>×</button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── COMMENTS TAB ── */}
+      {tab === 'comments' && (
+        <div className="adm-card">
+          <div className="adm-card__header">
+            <span className="adm-card__title">Kiểm duyệt bình luận Blog ({comments.length})</span>
+          </div>
+          {loading ? <LoadingSpinner /> : comments.length === 0 ? (
+            <EmptyState icon="fa-comments" text="Chưa có bình luận nào" />
+          ) : (
+            <div className="adm-table-wrap">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th>Bài viết</th>
+                    <th>Tác giả</th>
+                    <th>Nội dung</th>
+                    <th style={{ textAlign: 'center' }}>Trạng thái</th>
+                    <th style={{ textAlign: 'right' }}>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {comments.map((c) => (
+                    <tr key={c.id}>
+                      <td>{c.post_title || `#${c.post_id}`}</td>
+                      <td>{c.author_name}</td>
+                      <td style={{ maxWidth: 260 }}>{c.content}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span className={`adm-badge ${c.is_approved ? 'adm-badge--success' : 'adm-badge--warn'}`}>
+                          {c.is_approved ? 'Đã duyệt' : 'Chờ duyệt'}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="d-flex justify-content-end adm-gap-1">
+                          <button type="button" className="adm-btn adm-btn--outline adm-btn--sm"
+                            onClick={() => handleModerateComment(c.id, !c.is_approved)}>
+                            {c.is_approved ? 'Từ chối' : 'Duyệt'}
+                          </button>
+                          <button type="button" className="adm-btn adm-btn--danger adm-btn--sm"
+                            onClick={() => handleDeleteComment(c.id)}>
+                            Xóa
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── REVIEWS TAB ── */}
+      {tab === 'reviews' && (
+        <div className="adm-card">
+          <div className="adm-card__header">
+            <span className="adm-card__title">Quản lý đánh giá ({reviews.length})</span>
+          </div>
+          {loading ? <LoadingSpinner /> : reviews.length === 0 ? (
+            <EmptyState icon="fa-star" text="Chưa có đánh giá nào" />
+          ) : (
+            <div className="adm-table-wrap">
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th>Khách hàng</th>
+                    <th>Sao</th>
+                    <th>Nội dung & Dịch EN</th>
+                    <th style={{ textAlign: 'center' }}>Trạng thái</th>
+                    <th style={{ textAlign: 'right' }}>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reviews.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.full_name}</td>
+                      <td>{r.rating}/5</td>
+                      <td style={{ minWidth: 240 }}>
+                        <div>{r.content}</div>
+                        <div className="d-flex adm-gap-1 mt-1">
+                          <input
+                            className="adm-input"
+                            style={{ fontSize: 12, padding: '2px 8px' }}
+                            placeholder="Bản dịch tiếng Anh..."
+                            value={reviewEnMap[r.id] ?? ''}
+                            onChange={(e) => setReviewEnMap({ ...reviewEnMap, [r.id]: e.target.value })}
+                          />
+                          <button type="button" className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => handleSaveReviewEn(r.id)}>
+                            Lưu EN
+                          </button>
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span className={`adm-badge ${r.is_published ? 'adm-badge--success' : 'adm-badge--muted'}`}>
+                          {r.is_published ? 'Đang hiện' : 'Ẩn'}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="d-flex justify-content-end adm-gap-1">
+                          <button type="button" className="adm-btn adm-btn--outline adm-btn--sm"
+                            onClick={() => handlePublishReview(r.id, !r.is_published)}>
+                            {r.is_published ? 'Bỏ duyệt' : 'Duyệt'}
+                          </button>
+                          <button type="button" className="adm-btn adm-btn--danger adm-btn--sm"
+                            onClick={() => handleDeleteReview(r.id)}>
+                            Xóa
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
@@ -614,42 +1053,59 @@ export default function CmsPage() {
       {/* ── NEWSLETTER TAB ── */}
       {tab === 'newsletter' && (
         <div className="adm-card">
-          <div className="adm-card__header">
+          <div className="adm-card__header" style={{ flexWrap: 'wrap', gap: 10 }}>
             <span className="adm-card__title">Người đăng ký Newsletter
-              <span className="adm-text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>({newsletter.length})</span>
+              <span className="adm-text-muted" style={{ fontWeight: 400, marginLeft: 8 }}>({newsletter.meta?.total ?? newsletter.items?.length ?? 0})</span>
             </span>
+            <div className="d-flex align-items-center adm-gap-2">
+              <input className="adm-input" style={{ width: 200 }} placeholder="Tìm email..."
+                value={newsSearch} onChange={(e) => { setNewsSearch(e.target.value); setNewsPage(1); }} />
+              <button type="button" className="adm-btn adm-btn--outline adm-btn--sm" onClick={handleExportNewsletterCsv}>
+                <i className="fas fa-download" aria-hidden="true" /> Xuất CSV
+              </button>
+            </div>
           </div>
-          {loading ? <LoadingSpinner /> : newsletter.length === 0 ? (
+          {loading ? <LoadingSpinner /> : (newsletter.items || []).length === 0 ? (
             <EmptyState icon="fa-envelope" text="Chưa có người đăng ký" />
           ) : (
-            <div className="adm-table-wrap">
-              <table className="adm-table">
-                <thead>
-                  <tr>
-                    <th>Email</th>
-                    <th>Họ tên</th>
-                    <th>Ngày đăng ký</th>
-                    <th style={{ textAlign: 'center' }}>Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {newsletter.map((sub) => (
-                    <tr key={sub.id || sub.email}>
-                      <td style={{ fontWeight: 500 }}>{sub.email}</td>
-                      <td>{sub.full_name || sub.name || <span className="adm-text-muted">—</span>}</td>
-                      <td className="adm-nowrap" style={{ fontSize: 13, color: 'var(--adm-text-muted)' }}>
-                        {fmtDT(sub.created_at || sub.subscribed_at)}
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span className={`adm-badge ${sub.is_active !== false ? 'adm-badge--success' : 'adm-badge--muted'}`}>
-                          {sub.is_active !== false ? 'Đang theo dõi' : 'Đã hủy'}
-                        </span>
-                      </td>
+            <>
+              <div className="adm-table-wrap">
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Email</th>
+                      <th>Ngày đăng ký</th>
+                      <th style={{ textAlign: 'center' }}>Trạng thái</th>
+                      <th style={{ textAlign: 'right' }}>Thao tác</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {(newsletter.items || []).map((sub) => (
+                      <tr key={sub.id || sub.email}>
+                        <td style={{ fontWeight: 500 }}>{sub.email}</td>
+                        <td className="adm-nowrap" style={{ fontSize: 13, color: 'var(--adm-text-muted)' }}>
+                          {fmtDT(sub.created_at || sub.subscribed_at)}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span className={`adm-badge ${sub.is_active !== false ? 'adm-badge--success' : 'adm-badge--muted'}`}>
+                            {sub.is_active !== false ? 'Đang theo dõi' : 'Đã hủy'}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          {sub.is_active !== false && (
+                            <button type="button" className="adm-btn adm-btn--outline adm-btn--sm"
+                              onClick={() => handleUnsubscribe(sub.email)}>
+                              Hủy đăng ký
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination page={newsPage} total={newsletter.meta?.total ?? 0} pageSize={15} onChange={setNewsPage} />
+            </>
           )}
         </div>
       )}
@@ -657,6 +1113,7 @@ export default function CmsPage() {
       {/* Modals */}
       {modal === 'blog'  && <BlogModal  post={editing}  onSave={afterSave} onClose={closeModal} />}
       {modal === 'event' && <EventModal event={editing} onSave={afterSave} onClose={closeModal} />}
+      {modal === 'gallery' && <GalleryModal image={editing} categories={galleryCats} onSave={afterSave} onClose={closeModal} />}
 
       {/* Delete blog confirm */}
       {confirm && (

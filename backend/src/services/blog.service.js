@@ -1,7 +1,7 @@
 // src/services/blog.service.js
 
 import * as blogRepo from '../repositories/blog.repository.js';
-import { badRequest, notFound } from '../utils/errors.js';
+import { badRequest, notFound, conflict } from '../utils/errors.js';
 import { SUPPORTED_LANGS } from '../utils/lang.js';
 
 function generateSlug(title) {
@@ -80,10 +80,55 @@ export async function updatePost(id, body) {
   return updated;
 }
 
+export async function deletePost(id, repo = blogRepo) {
+  const postId = Number(id);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    throw badRequest('ID bài viết không hợp lệ');
+  }
+  const deleted = await repo.deletePost(postId);
+  if (!deleted) throw notFound('Bài viết không tồn tại');
+  return deleted;
+}
+
 // ── CATEGORIES ────────────────────────────────────────────────
 
 export async function listBlogCategories(lang = 'vi') {
   return blogRepo.listBlogCategories(lang);
+}
+
+export async function createBlogCategory(body) {
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  if (!name) throw badRequest('Tên danh mục blog là bắt buộc');
+  const slug = (body?.slug && String(body.slug).trim()) || generateSlug(name);
+  const existing = await blogRepo.findBlogCategoryBySlug(slug);
+  if (existing) throw conflict('Slug danh mục blog đã tồn tại', 'SLUG_EXISTS');
+  return blogRepo.createBlogCategory(name, slug, Number(body?.sort_order ?? 0));
+}
+
+export async function updateBlogCategory(id, body) {
+  const cat = await blogRepo.findBlogCategoryById(Number(id));
+  if (!cat) throw notFound('Danh mục blog không tồn tại');
+  const patch = {};
+  if (body?.name !== undefined) {
+    const name = String(body.name).trim();
+    if (!name) throw badRequest('Tên danh mục không được rỗng');
+    patch.name = name;
+  }
+  if (body?.slug !== undefined) {
+    const slug = String(body.slug).trim();
+    if (!slug) throw badRequest('Slug không được rỗng');
+    patch.slug = slug;
+  }
+  if (body?.sort_order !== undefined) patch.sort_order = Number(body.sort_order);
+  return blogRepo.updateBlogCategory(Number(id), patch);
+}
+
+export async function deleteBlogCategory(id) {
+  const cid = Number(id);
+  if (!Number.isInteger(cid) || cid <= 0) throw badRequest('ID danh mục không hợp lệ');
+  const deleted = await blogRepo.deleteBlogCategory(cid);
+  if (!deleted) throw notFound('Danh mục blog không tồn tại');
+  return deleted;
 }
 
 // ── COMMENTS ─────────────────────────────────────────────────
@@ -95,10 +140,11 @@ export async function getApprovedCommentsBySlug(slug) {
 
 export async function listPendingComments(query) {
   const page = Math.max(1, parseInt(query.page || '1', 10));
-  const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '10', 10)));
+  const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '20', 10)));
+  const status = query.status || 'pending'; // 'pending' | 'approved' | 'all'
   const [items, total] = await Promise.all([
-    blogRepo.listPendingComments(page, pageSize),
-    blogRepo.countPendingComments(),
+    blogRepo.listPendingComments(page, pageSize, status),
+    blogRepo.countPendingComments(status),
   ]);
   return { items, meta: { page, pageSize, total } };
 }
@@ -117,6 +163,14 @@ export async function approveComment(id, body) {
   const comment = await blogRepo.approveComment(Number(id), Boolean(is_approved));
   if (!comment) throw notFound('Bình luận không tồn tại');
   return comment;
+}
+
+export async function deleteComment(id) {
+  const cid = Number(id);
+  if (!Number.isInteger(cid) || cid <= 0) throw badRequest('ID bình luận không hợp lệ');
+  const deleted = await blogRepo.deleteComment(cid);
+  if (!deleted) throw notFound('Bình luận không tồn tại');
+  return deleted;
 }
 
 // ── TRANSLATIONS ──────────────────────────────────────────────

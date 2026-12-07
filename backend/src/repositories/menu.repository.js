@@ -275,3 +275,90 @@ export async function upsertCategoryTranslation(categoryId, langCode, name) {
     throw err;
   }
 }
+
+// ── RECIPES ───────────────────────────────────────────────────
+
+export async function getItemRecipe(menuItemId) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('menuItemId', sql.Int, menuItemId)
+    .query(`
+      SELECT mii.menu_item_id, mii.ingredient_id, mii.quantity,
+             i.name AS ingredient_name, i.unit
+      FROM menu_item_ingredients mii
+      JOIN ingredients i ON i.id = mii.ingredient_id
+      WHERE mii.menu_item_id = @menuItemId
+      ORDER BY i.name
+    `);
+  return result.recordset;
+}
+
+export async function replaceItemRecipe(menuItemId, items) {
+  const pool = await getPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    await new sql.Request(tx)
+      .input('menuItemId', sql.Int, menuItemId)
+      .query('DELETE FROM menu_item_ingredients WHERE menu_item_id = @menuItemId');
+
+    for (const row of items) {
+      await new sql.Request(tx)
+        .input('menuItemId', sql.Int, menuItemId)
+        .input('ingredientId', sql.Int, row.ingredient_id)
+        .input('quantity', sql.Decimal(18, 3), row.quantity)
+        .query(`
+          INSERT INTO menu_item_ingredients (menu_item_id, ingredient_id, quantity)
+          VALUES (@menuItemId, @ingredientId, @quantity)
+        `);
+    }
+
+    await tx.commit();
+    return getItemRecipe(menuItemId);
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}
+
+// ── WEBSITE MENU SECTIONS ─────────────────────────────────────
+
+export async function listWebsiteMenuItems() {
+  const pool = await getPool();
+  const result = await pool.request().query(`
+    SELECT wmi.section, wmi.menu_item_id, wmi.sort_order,
+           mi.name, mi.price, mi.is_available
+    FROM website_menu_items wmi
+    JOIN menu_items mi ON mi.id = wmi.menu_item_id
+    ORDER BY wmi.section, wmi.sort_order, mi.name
+  `);
+  return result.recordset;
+}
+
+export async function replaceWebsiteMenuSection(section, items) {
+  const pool = await getPool();
+  const tx = pool.transaction();
+  await tx.begin();
+  try {
+    await new sql.Request(tx)
+      .input('section', sql.VarChar(20), section)
+      .query('DELETE FROM website_menu_items WHERE section = @section');
+
+    for (const row of items) {
+      await new sql.Request(tx)
+        .input('section', sql.VarChar(20), section)
+        .input('menuItemId', sql.Int, row.menu_item_id)
+        .input('sortOrder', sql.Int, row.sort_order)
+        .query(`
+          INSERT INTO website_menu_items (section, menu_item_id, sort_order)
+          VALUES (@section, @menuItemId, @sortOrder)
+        `);
+    }
+
+    await tx.commit();
+    return listWebsiteMenuItems();
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}

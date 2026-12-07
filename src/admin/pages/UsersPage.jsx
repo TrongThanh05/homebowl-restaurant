@@ -2,10 +2,11 @@
 // Quản lý tài khoản hệ thống: đổi role, bật/tắt is_active (ADMIN only)
 
 import { useState, useEffect, useCallback } from 'react';
-import { getUsers, updateUser, getRoles } from '../services/employeesService.js';
+import { getUsers, updateUser, resetUserPassword, getRoles } from '../services/employeesService.js';
 import Spinner from '../components/Spinner.jsx';
 import AlertBox from '../components/AlertBox.jsx';
 import Pagination from '../components/Pagination.jsx';
+import ConfirmModal from '../components/ConfirmModal.jsx';
 import { useAuth } from '../../context/useAuth.js';
 
 const ROLE_BADGE = {
@@ -42,6 +43,11 @@ export default function UsersPage() {
   const [saving,   setSaving]   = useState(false);
   const [upError,  setUpError]  = useState('');
 
+  // Reset password
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetting, setResetting] = useState(false);
+  const [tempPwResult, setTempPwResult] = useState(null);
+
   const pageSize = 20;
 
   const load = useCallback(async () => {
@@ -74,6 +80,21 @@ export default function UsersPage() {
     finally { setSaving(false); }
   }
 
+  async function handleConfirmResetPassword() {
+    if (!resetTarget) return;
+    setResetting(true); setUpError('');
+    try {
+      const res = await resetUserPassword(resetTarget.id);
+      setTempPwResult(res);
+      setResetTarget(null);
+    } catch (e) {
+      setUpError(e.response?.data?.error?.message || e.message);
+      setResetTarget(null);
+    } finally {
+      setResetting(false);
+    }
+  }
+
   return (
     <div>
       {/* Page header */}
@@ -85,6 +106,20 @@ export default function UsersPage() {
       </div>
 
       {error && <AlertBox type="error">{error}</AlertBox>}
+
+      {tempPwResult && (
+        <AlertBox type="success">
+          <div>
+            Đã đặt lại mật khẩu tạm cho <strong>{tempPwResult.email}</strong>:{' '}
+            <code style={{ padding: '2px 6px', background: 'rgba(0,0,0,0.08)', borderRadius: 4 }}>
+              {tempPwResult.temporary_password}
+            </code>
+            <span className="adm-text-muted" style={{ marginLeft: 8 }}>
+              (Người dùng sẽ phải đổi mật khẩu ở lần đăng nhập tiếp theo)
+            </span>
+          </div>
+        </AlertBox>
+      )}
 
       <div className="adm-alert adm-alert--warn adm-mb-4">
         <i className="fas fa-shield-alt" style={{ marginTop: 2 }} />
@@ -219,9 +254,19 @@ export default function UsersPage() {
                               </button>
                             </div>
                           ) : (
-                            <button className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => startEdit(u)} disabled={isSelf}>
-                              <i className="fas fa-pen" /> Sửa
-                            </button>
+                            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                              <button className="adm-btn adm-btn--outline adm-btn--sm" onClick={() => startEdit(u)} disabled={isSelf}>
+                                <i className="fas fa-pen" /> Sửa
+                              </button>
+                              <button
+                                className="adm-btn adm-btn--outline adm-btn--sm"
+                                onClick={() => setResetTarget(u)}
+                                disabled={isSelf}
+                                title="Đặt lại mật khẩu tạm"
+                              >
+                                <i className="fas fa-key" /> Đặt lại MK
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -234,6 +279,16 @@ export default function UsersPage() {
           </>
         )}
       </div>
+
+      <ConfirmModal
+        open={Boolean(resetTarget)}
+        title="Đặt lại mật khẩu"
+        message={resetTarget ? `Sinh mật khẩu tạm mới cho tài khoản ${resetTarget.email}? Người dùng sẽ phải đổi mật khẩu khi đăng nhập lại.` : ''}
+        confirmLabel="Đặt lại mật khẩu"
+        loading={resetting}
+        onConfirm={handleConfirmResetPassword}
+        onCancel={() => !resetting && setResetTarget(null)}
+      />
     </div>
   );
 }

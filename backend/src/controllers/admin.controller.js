@@ -22,7 +22,14 @@ export async function updateUser(req, res) {
   try {
     const id = req.params.id;
     const body = await readJsonBody(req, 16 * 1024);
-    const data = await adminService.updateUser(id, body);
+    const data = await adminService.updateUser(id, body, req.user?.id);
+    sendSuccess(res, data);
+  } catch (err) { sendError(res, err); }
+}
+
+export async function resetUserPassword(req, res) {
+  try {
+    const data = await adminService.resetUserPassword(req.params.id);
     sendSuccess(res, data);
   } catch (err) { sendError(res, err); }
 }

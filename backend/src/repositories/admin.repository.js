@@ -30,7 +30,11 @@ export async function getDashboardSummary() {
 
       -- Khách đặt bàn hôm nay
       (SELECT COUNT(*) FROM reservations
-       WHERE CAST(reserved_at AS DATE) = CAST(SYSDATETIME() AS DATE)) AS reservations_today
+       WHERE CAST(reserved_at AS DATE) = CAST(SYSDATETIME() AS DATE)) AS reservations_today,
+
+      -- Nguyên liệu dưới ngưỡng tối thiểu
+      (SELECT COUNT(*) FROM vw_ingredient_stock
+       WHERE current_stock < min_stock) AS low_stock_count
   `);
   return result.recordset[0];
 }
@@ -108,6 +112,49 @@ export async function updateUser(id, { roleId, isActive }) {
     LEFT JOIN employees e ON e.user_id = u.id
     WHERE u.id = @id;
   `);
+  return result.recordset[0] ?? null;
+}
+
+/** Lấy thông tin user kèm role để kiểm tra nghiệp vụ cập nhật */
+export async function findUserWithRoleById(id) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('id', sql.Int, id)
+    .query(`
+      SELECT u.id, u.email, u.role_id, u.is_active, r.name AS role_name
+      FROM users u
+      JOIN roles r ON r.id = u.role_id
+      WHERE u.id = @id
+    `);
+  return result.recordset[0] ?? null;
+}
+
+/** Đếm số tài khoản ADMIN đang hoạt động */
+export async function countActiveAdmins() {
+  const pool = await getPool();
+  const result = await pool.request().query(`
+    SELECT COUNT(1) AS total
+    FROM users u
+    JOIN roles r ON r.id = u.role_id
+    WHERE r.name = 'ADMIN' AND u.is_active = 1
+  `);
+  return result.recordset[0].total;
+}
+
+/** Đặt lại mật khẩu tạm cho user và bắt buộc đổi ở lần đăng nhập sau */
+export async function resetUserPassword(id, passwordHash) {
+  const pool = await getPool();
+  const result = await pool.request()
+    .input('id', sql.Int, id)
+    .input('hash', sql.NVarChar(255), passwordHash)
+    .query(`
+      UPDATE users
+      SET password_hash = @hash,
+          must_change_password = 1,
+          updated_at = SYSDATETIME()
+      OUTPUT INSERTED.id, INSERTED.email, INSERTED.must_change_password
+      WHERE id = @id
+    `);
   return result.recordset[0] ?? null;
 }
 
