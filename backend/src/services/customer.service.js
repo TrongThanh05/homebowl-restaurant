@@ -18,7 +18,7 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 export async function getProfile(userId) {
   const profile = await customerRepo.findCustomerProfileByUserId(userId);
-  if (!profile) throw notFound('Không tìm thấy thông tin khách hàng');
+  if (!profile) throw notFound('Không tìm thấy thông tin tài khoản');
   return profile;
 }
 

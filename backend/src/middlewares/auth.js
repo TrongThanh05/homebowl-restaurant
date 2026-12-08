@@ -52,3 +52,39 @@ export function createAuthenticate(repo = { findUserById: defaultFindUserById })
 }
 
 export const authenticate = createAuthenticate();
+
+export function createOptionalAuthenticate(repo = { findUserById: defaultFindUserById }) {
+  return async function optionalAuthenticate(req, res, next) {
+    const authHeader = req.headers['authorization'] || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      req.user = null;
+      return next();
+    }
+
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      req.user = null;
+      return next();
+    }
+
+    try {
+      const payload = jwt.verify(token, env.JWT_SECRET);
+      const user = await repo.findUserById(payload.id);
+      if (user && !isAccountDisabled(user) && user.role_name && VALID_ROLES.has(user.role_name)) {
+        req.user = {
+          id: user.id,
+          email: user.email,
+          roleId: user.role_id,
+          roleName: user.role_name,
+        };
+      } else {
+        req.user = null;
+      }
+    } catch {
+      req.user = null;
+    }
+    return next();
+  };
+}
+
+export const optionalAuthenticate = createOptionalAuthenticate();

@@ -18,6 +18,14 @@ function validateEmail(email) {
   return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+function validatePhone(phone) {
+  if (typeof phone !== 'string') return false;
+  const trimmed = phone.trim();
+  if (!/^[0-9+\s()-]{8,20}$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15;
+}
+
 function validatePassword(password) {
   return typeof password === 'string' && password.length >= 6;
 }
@@ -76,24 +84,35 @@ export function createAuthService(repo = defaultAuthRepo) {
     };
   }
 
-  async function register(email, password) {
-    const normalizedEmail = typeof email === 'string' ? email.trim() : '';
-    if (!validateEmail(normalizedEmail)) throw badRequest('Định dạng email không hợp lệ');
+  async function register(email, password, options = {}) {
+    const normalizedIdentifier = typeof email === 'string' ? email.trim() : '';
+    const isEmail = validateEmail(normalizedIdentifier);
+    const isPhone = !isEmail && validatePhone(normalizedIdentifier);
+    if (!isEmail && !isPhone) {
+      throw badRequest('Định dạng email hoặc số điện thoại không hợp lệ');
+    }
     if (!validatePassword(password)) throw badRequest('Mật khẩu phải có ít nhất 6 ký tự');
 
-    const existing = await repo.findUserByEmail(normalizedEmail);
-    if (existing) throw conflict('Email đã được sử dụng', 'EMAIL_EXISTS');
+    const existing = await repo.findUserByEmail(normalizedIdentifier);
+    if (existing) throw conflict('Email hoặc số điện thoại đã được sử dụng', 'EMAIL_EXISTS');
 
     // Luôn gán cứng role CUSTOMER ở backend, không nhận role từ frontend
     const role = await repo.findRoleByName(CUSTOMER_ROLE);
     if (!role) throw badRequest(`Role không hợp lệ: ${CUSTOMER_ROLE}`);
 
+    const rawFullName = typeof options?.full_name === 'string' ? options.full_name.trim() : '';
+    const fullName = rawFullName || (isEmail ? normalizedIdentifier.split('@')[0] : normalizedIdentifier);
+    const phone = isPhone
+      ? normalizedIdentifier.replace(/[\s()-]/g, '').slice(0, 20)
+      : (typeof options?.phone === 'string' ? options.phone.trim().slice(0, 20) || null : null);
+
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await repo.createUser(normalizedEmail, passwordHash, role.id);
+    const user = await repo.createUser(normalizedIdentifier, passwordHash, role.id, { fullName, phone });
 
     return {
       id: user.id,
       email: user.email,
+      full_name: fullName,
       role: CUSTOMER_ROLE,
       roleName: CUSTOMER_ROLE,
       created_at: user.created_at,

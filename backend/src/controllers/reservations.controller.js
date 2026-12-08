@@ -7,7 +7,7 @@ import { env } from '../config/env.js';
 export async function createReservation(req, res) {
   try {
     const body = await readJsonBody(req, env.MAX_BODY_BYTES);
-    const data = await reservationsService.createPublic(body);
+    const data = await reservationsService.createPublic(body, req.user || null);
     sendSuccess(res, data, 201);
   } catch (err) { sendError(res, err); }
 }

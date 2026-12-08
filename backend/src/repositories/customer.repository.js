@@ -2,54 +2,57 @@
 // Truy vấn DB cho khách hàng đang đăng nhập (xác định qua token, không nhận id từ client)
 
 import { getPool, sql } from '../config/database.js';
+import { ensureUserProfileColumns } from './auth.repository.js';
 
 /**
- * Lấy profile đầy đủ của khách hàng từ user_id (lấy từ JWT payload).
- * JOIN users (avatar) + customers (full_name, phone, email).
+ * Lấy profile của tài khoản đang đăng nhập từ bảng users.
+ * Không yêu cầu phải có bản ghi trong bảng customers.
  */
 export async function findCustomerProfileByUserId(userId) {
   const pool = await getPool();
+  await ensureUserProfileColumns(pool);
   const result = await pool.request()
     .input('userId', sql.Int, userId)
     .query(`
       SELECT
-        c.id            AS customer_id,
-        c.full_name,
-        c.phone,
-        c.email,
-        c.created_at,
         u.id            AS user_id,
+        COALESCE(NULLIF(LTRIM(RTRIM(u.full_name)), ''), NULLIF(LTRIM(RTRIM(c.full_name)), ''), u.email) AS full_name,
+        COALESCE(NULLIF(LTRIM(RTRIM(u.phone)), ''), c.phone, '') AS phone,
+        u.email         AS email,
         u.email         AS account_email,
         u.avatar,
-        u.is_active
-      FROM customers c
-      JOIN users u ON u.id = c.user_id
+        u.is_active,
+        u.created_at
+      FROM users u
+      LEFT JOIN customers c ON c.user_id = u.id
       WHERE u.id = @userId
     `);
   return result.recordset[0] || null;
 }
 
 /**
- * Cập nhật full_name và/hoặc phone trong bảng customers.
+ * Cập nhật full_name và/hoặc phone trong bảng users.
  */
 export async function updateCustomerByUserId(userId, { full_name, phone }) {
   const pool = await getPool();
+  await ensureUserProfileColumns(pool);
   const sets = [];
   const req  = pool.request().input('userId', sql.Int, userId);
 
   if (full_name !== undefined) {
     sets.push('full_name = @fullName');
-    req.input('fullName', sql.NVarChar, full_name);
+    req.input('fullName', sql.NVarChar(150), full_name);
   }
   if (phone !== undefined) {
     sets.push('phone = @phone');
-    req.input('phone', sql.NVarChar, phone);
+    req.input('phone', sql.VarChar(20), phone);
   }
   if (!sets.length) return findCustomerProfileByUserId(userId);
 
+  sets.push('updated_at = SYSDATETIME()');
   await req.query(`
-    UPDATE customers SET ${sets.join(', ')}
-    WHERE user_id = @userId
+    UPDATE users SET ${sets.join(', ')}
+    WHERE id = @userId
   `);
   return findCustomerProfileByUserId(userId);
 }

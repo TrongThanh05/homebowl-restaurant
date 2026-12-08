@@ -15,8 +15,15 @@ export async function login(email, password) {
 /**
  * Đăng ký tài khoản khách hàng mới (backend tự gán role CUSTOMER).
  */
-export async function register(email, password) {
-  const res = await apiClient.post('/auth/register', { email, password });
+export async function register(email, password, extra = {}) {
+  const payload = { email, password };
+  if (extra && typeof extra.full_name === 'string' && extra.full_name.trim()) {
+    payload.full_name = extra.full_name.trim();
+  }
+  if (extra && typeof extra.phone === 'string' && extra.phone.trim()) {
+    payload.phone = extra.phone.trim();
+  }
+  const res = await apiClient.post('/auth/register', payload);
   return res.data?.data;
 }
 

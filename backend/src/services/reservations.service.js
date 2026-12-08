@@ -89,7 +89,7 @@ export function createReservationsService({
     return table;
   }
 
-  async function createPublic(body) {
+  async function createPublic(body, user = null) {
     const { fullName, phone, email } = validateCustomerContact(body);
     if (!body?.reserved_at) throw badRequest('Thời gian đặt bàn là bắt buộc');
 
@@ -102,7 +102,7 @@ export function createReservationsService({
       throw badRequest('Số khách phải là số nguyên lớn hơn 0');
     }
 
-    const customer = await repo.findOrCreateCustomer(fullName, phone, email);
+    const customer = await repo.findOrCreateCustomer(fullName, phone, email, null, user?.id ?? null);
     return repo.createReservation(customer.id, reservedDate, guestsNum, body.note ?? null);
   }
 

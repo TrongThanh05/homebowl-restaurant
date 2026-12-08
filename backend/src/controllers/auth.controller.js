@@ -20,7 +20,10 @@ export function createAuthController(authService = createAuthService()) {
     try {
       const body = await readJsonBody(req, env.MAX_BODY_BYTES);
       // Không nhận role từ frontend: backend tự gán CUSTOMER
-      const data = await authService.register(body.email, body.password);
+      const data = await authService.register(body.email, body.password, {
+        full_name: body.full_name,
+        phone: body.phone,
+      });
       sendSuccess(res, data, 201);
     } catch (err) {
       sendError(res, err);

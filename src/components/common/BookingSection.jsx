@@ -8,23 +8,29 @@ import {
   selectCustomStyles,
   renderCustomDatePickerHeader,
 } from '../../utils/reservationConstants';
+import SpecialRequestInput, {
+  getSpecialRequestLabel,
+} from './SpecialRequestInput';
 
 const BookingSection = () => {
   const { t } = useLanguage();
   const [startDate, setStartDate] = useState(new Date());
   const [selectedTime, setSelectedTime] = useState(timeOptions[0]);
 
+  const [guestCount, setGuestCount] = useState(1);
+
   const peopleOpts = Array.from({ length: 12 }, (_, i) => ({
     value: i + 1,
     label: t(i === 0 ? 'booking.people.one' : 'booking.people.other', { count: i + 1 }),
   }));
-  const [selectedGuest, setSelectedGuest] = useState(peopleOpts[0]);
+  const selectedGuest = peopleOpts.find((opt) => opt.value === guestCount) || peopleOpts[0];
 
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
-    email: '',
   });
+  const [specialRequestKey, setSpecialRequestKey] = useState('');
+  const [specialRequestNote, setSpecialRequestNote] = useState('');
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -35,8 +41,9 @@ const BookingSection = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const requestText = getSpecialRequestLabel(specialRequestKey, specialRequestNote, t);
     alert(
-      `${t('booking.title')}:\n${t('booking.date')}: ${startDate.toLocaleDateString()}\n${t('booking.time')}: ${selectedTime?.value}\n${t('booking.guests')}: ${selectedGuest?.value}\n${t('booking.name')}: ${formData.name}\n${t('booking.phone')}: ${formData.phone}\n${t('booking.email')}: ${formData.email}`
+      `${t('booking.title')}:\n${t('booking.date')}: ${startDate.toLocaleDateString()}\n${t('booking.time')}: ${selectedTime?.value}\n${t('booking.guests')}: ${selectedGuest?.value}\n${t('booking.name')}: ${formData.name}\n${t('booking.phone')}: ${formData.phone}\n${t('booking.specialRequest')}: ${requestText}`
     );
   };
 
@@ -87,7 +94,7 @@ const BookingSection = () => {
                   <div className="wrap-inputguest size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
                     <Select
                       value={selectedGuest}
-                      onChange={setSelectedGuest}
+                      onChange={(option) => setGuestCount(option.value)}
                       options={peopleOpts}
                       styles={selectCustomStyles}
                       isSearchable={false}
@@ -124,17 +131,14 @@ const BookingSection = () => {
                     />
                   </div>
 
-                  {/* Email */}
-                  <span className="txt9">{t('booking.email')}</span>
+                  {/* Special Request */}
+                  <span className="txt9">{t('booking.specialRequest')}</span>
                   <div className="wrap-inputemail size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                    <input
-                      className="bo-rad-10 sizefull txt10 p-l-20 border-0"
-                      type="email"
-                      name="email"
-                      placeholder={t('booking.email')}
-                      value={formData.email}
-                      onChange={handleChange}
-                      required
+                    <SpecialRequestInput
+                      requestKey={specialRequestKey}
+                      customNote={specialRequestNote}
+                      onRequestKeyChange={setSpecialRequestKey}
+                      onCustomNoteChange={setSpecialRequestNote}
                     />
                   </div>
                 </div>

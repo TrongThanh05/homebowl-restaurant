@@ -9,6 +9,9 @@ import {
   selectCustomStyles,
   renderCustomDatePickerHeader,
 } from '../utils/reservationConstants';
+import SpecialRequestInput, {
+  getSpecialRequestLabel,
+} from '../components/common/SpecialRequestInput';
 
 export default function Reservation() {
   const { t } = useLanguage();
@@ -28,12 +31,15 @@ export default function Reservation() {
 
   const [startDate, setStartDate] = useState(new Date());
   const [selectedTime, setSelectedTime] = useState(timeOptions[0]);
-  const [selectedPeople, setSelectedPeople] = useState(peopleOptions[0]);
+  const [peopleCount, setPeopleCount] = useState('1');
+  const selectedPeople =
+    peopleOptions.find((opt) => opt.value === peopleCount) || peopleOptions[0];
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
-    email: '',
   });
+  const [specialRequestKey, setSpecialRequestKey] = useState('');
+  const [specialRequestNote, setSpecialRequestNote] = useState('');
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -44,8 +50,9 @@ export default function Reservation() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const requestText = getSpecialRequestLabel(specialRequestKey, specialRequestNote, t);
     alert(
-      `${t('booking.submit')}:\n${t('booking.date')}: ${startDate.toLocaleDateString()}\n${t('booking.time')}: ${selectedTime?.value}\n${t('booking.people')}: ${selectedPeople?.label}\n${t('booking.name')}: ${formData.name}\n${t('booking.phone')}: ${formData.phone}\n${t('booking.email')}: ${formData.email}`
+      `${t('booking.submit')}:\n${t('booking.date')}: ${startDate.toLocaleDateString()}\n${t('booking.time')}: ${selectedTime?.value}\n${t('booking.people')}: ${selectedPeople?.label}\n${t('booking.name')}: ${formData.name}\n${t('booking.phone')}: ${formData.phone}\n${t('booking.specialRequest')}: ${requestText}`,
     );
   };
 
@@ -67,7 +74,9 @@ export default function Reservation() {
               <div className="t-center">
                 <span className="tit2 t-center">{t('booking.subtitle')}</span>
 
-                <h3 className="tit3 t-center m-b-35 m-t-2">{t('booking.title')}</h3>
+                <h3 className="tit3 t-center m-b-35 m-t-2">
+                  {t('booking.title')}
+                </h3>
               </div>
 
               <form
@@ -116,7 +125,7 @@ export default function Reservation() {
                     <div className="wrap-inputpeople size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
                       <Select
                         value={selectedPeople}
-                        onChange={setSelectedPeople}
+                        onChange={(option) => setPeopleCount(option.value)}
                         options={peopleOptions}
                         styles={selectCustomStyles}
                         isSearchable={false}
@@ -161,18 +170,15 @@ export default function Reservation() {
                   </div>
 
                   <div className="col-md-4">
-                    {/* Email */}
-                    <span className="txt9">{t('booking.email')}</span>
+                    {/* Special Request */}
+                    <span className="txt9">{t('booking.specialRequest')}</span>
 
                     <div className="wrap-inputemail size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                      <input
-                        className="bo-rad-10 sizefull txt10 p-l-20 border-0"
-                        type="email"
-                        name="email"
-                        placeholder={t('booking.email')}
-                        value={formData.email}
-                        onChange={handleChange}
-                        required
+                      <SpecialRequestInput
+                        requestKey={specialRequestKey}
+                        customNote={specialRequestNote}
+                        onRequestKeyChange={setSpecialRequestKey}
+                        onCustomNoteChange={setSpecialRequestNote}
                       />
                     </div>
                   </div>
@@ -194,21 +200,13 @@ export default function Reservation() {
             <div className="size23 w-full-md p-t-40 p-r-30 p-r-0-md">
               <h4 className="txt5 m-b-18">{t('booking.reserveByPhone')}</h4>
 
-              <p className="size25">
-                Donec quis euismod purus. Donec feugiat ligula rhoncus, varius nisl sed, tincidunt lectus.{' '}
-                <span className="txt25">Nulla vulputate</span>, lectus vel volutpat efficitur, orci{' '}
-                <span className="txt25">lacus sodales</span> sem, sit amet quam:{' '}
-                <span className="txt24">(001) 345 6889</span>
-              </p>
+              <p className="size25">{t('booking.reserveByPhone.detail')}</p>
             </div>
 
             <div className="size24 w-full-md p-t-40">
               <h4 className="txt5 m-b-18">{t('booking.eventBooking')}</h4>
 
-              <p className="size26">
-                Donec feugiat ligula rhoncus:{' '}
-                <span className="txt24">(001) 345 6889</span>, varius nisl sed, tinci-dunt lectus sodales sem.
-              </p>
+              <p className="size26">{t('booking.eventBooking.detail')}</p>
             </div>
           </div>
         </div>

@@ -2,26 +2,46 @@
 
 import { getPool, sql } from '../config/database.js';
 
-export async function findOrCreateCustomer(fullName, phone, email, transaction = null) {
+export async function findOrCreateCustomer(fullName, phone, email, transaction = null, userId = null) {
   const getReq = () => (transaction ? transaction.request() : null);
   const pool = transaction ? null : await getPool();
+
+  if (userId) {
+    const userReq = getReq() || pool.request();
+    const byUser = await userReq
+      .input('userId', sql.Int, userId)
+      .query('SELECT * FROM customers WHERE user_id = @userId');
+    if (byUser.recordset[0]) return byUser.recordset[0];
+  }
 
   if (phone) {
     const req = getReq() || pool.request();
     const existing = await req
       .input('phone', sql.VarChar(20), phone)
       .query('SELECT * FROM customers WHERE phone = @phone');
-    if (existing.recordset[0]) return existing.recordset[0];
+    const found = existing.recordset[0];
+    if (found) {
+      if (userId && !found.user_id) {
+        const linkReq = getReq() || pool.request();
+        const linked = await linkReq
+          .input('id', sql.Int, found.id)
+          .input('userId', sql.Int, userId)
+          .query('UPDATE customers SET user_id = @userId OUTPUT INSERTED.* WHERE id = @id');
+        return linked.recordset[0] || found;
+      }
+      return found;
+    }
   }
   const req = getReq() || pool.request();
   const result = await req
+    .input('userId', sql.Int, userId ?? null)
     .input('fullName', sql.NVarChar(150), fullName)
     .input('phone', sql.VarChar(20), phone)
     .input('email', sql.NVarChar(150), email ?? null)
     .query(`
-      INSERT INTO customers (full_name, phone, email)
+      INSERT INTO customers (user_id, full_name, phone, email)
       OUTPUT INSERTED.*
-      VALUES (@fullName, @phone, @email)
+      VALUES (@userId, @fullName, @phone, @email)
     `);
   return result.recordset[0];
 }
