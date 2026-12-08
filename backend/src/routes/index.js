@@ -21,6 +21,7 @@ import reportsRoutes from './reports.routes.js';
 import adminRoutes    from './admin.routes.js';
 import customerRoutes from './customer.routes.js';
 import uploadsRoutes  from './uploads.routes.js';
+import layoutRoutes   from './layout.routes.js';
 
 export function createApiRouter() {
   const router = createRouter();
@@ -44,6 +45,7 @@ export function createApiRouter() {
   router.use('/api', adminRoutes);
   router.use('/api', customerRoutes);
   router.use('/api', uploadsRoutes);
+  router.use('/api', layoutRoutes);
 
   return router;
 }

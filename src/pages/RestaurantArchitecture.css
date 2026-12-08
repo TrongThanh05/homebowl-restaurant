@@ -1,0 +1,65 @@
+/* src/pages/RestaurantArchitecture.css */
+/* Scoped styles for the public 3D Restaurant Architecture page */
+
+.arch-page {
+  --arch-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  background-color: #f8fafc;
+}
+
+.arch-viewport-wrap {
+  position: relative;
+  width: 100%;
+  height: 540px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  background-color: #f1f5f9;
+}
+
+.arch-canvas-host {
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+.arch-canvas-host:focus-visible {
+  box-shadow: inset 0 0 0 3px #f97316;
+}
+
+.arch-control-btn {
+  transition: transform 180ms var(--arch-ease-out), background-color 180ms var(--arch-ease-out), border-color 180ms var(--arch-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .arch-control-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+}
+
+.arch-control-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.arch-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+@media (max-width: 767.98px) {
+  .arch-viewport-wrap {
+    height: 380px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arch-control-btn {
+    transition: opacity 150ms ease;
+  }
+  .arch-control-btn:hover:not(:disabled),
+  .arch-control-btn:active:not(:disabled) {
+    transform: none;
+  }
+}

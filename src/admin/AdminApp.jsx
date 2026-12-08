@@ -22,6 +22,7 @@ import ReportsPage from './pages/ReportsPage.jsx';
 import InventoryPage from './pages/InventoryPage.jsx';
 import CustomersPage from './pages/CustomersPage.jsx';
 import CmsPage from './pages/CmsPage.jsx';
+import FacilityLayoutPage from './pages/FacilityLayoutPage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
 
 function AdminIndexRoute() {
@@ -143,6 +144,14 @@ export default function AdminApp() {
           element={
             <RoleGuard roles={['ADMIN', 'MANAGER']}>
               <CmsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="facility-layout"
+          element={
+            <RoleGuard roles={['ADMIN', 'MANAGER']}>
+              <FacilityLayoutPage />
             </RoleGuard>
           }
         />

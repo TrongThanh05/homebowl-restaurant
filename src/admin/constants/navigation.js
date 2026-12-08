@@ -118,6 +118,13 @@ export const NAV_SECTIONS = [
         roles: ['ADMIN', 'MANAGER'],
       },
       {
+        to: '/admin/facility-layout',
+        labelKey: 'admin.nav.facilityLayout',
+        fallbackLabel: 'Bố trí cơ sở vật chất',
+        icon: 'fas fa-cubes',
+        roles: ['ADMIN', 'MANAGER'],
+      },
+      {
         to: '/admin/reports',
         labelKey: 'admin.nav.reports',
         fallbackLabel: 'Báo cáo',
@@ -149,6 +156,7 @@ export const PAGE_META = {
   '/admin/employees':       { titleKey: 'admin.nav.employees',      fallbackTitle: 'Nhân viên',             subKey: 'admin.sub.employees',      fallbackSub: 'Quản lý hồ sơ nhân sự nhà hàng' },
   '/admin/users':           { titleKey: 'admin.nav.users',          fallbackTitle: 'Tài khoản & Phân quyền',subKey: 'admin.sub.users',          fallbackSub: 'Quản lý tài khoản đăng nhập và vai trò' },
   '/admin/cms':             { titleKey: 'admin.nav.cms',            fallbackTitle: 'Nội dung website',      subKey: 'admin.sub.cms',            fallbackSub: 'Blog, sự kiện, thư viện ảnh, cài đặt & newsletter' },
+  '/admin/facility-layout': { titleKey: 'admin.nav.facilityLayout', fallbackTitle: 'Bố trí cơ sở vật chất', subKey: 'admin.sub.facilityLayout', fallbackSub: 'Quản lý sơ đồ 3D cổng, cửa sổ, quầy order, bếp & bàn ăn' },
   '/admin/reports':         { titleKey: 'admin.nav.reports',        fallbackTitle: 'Báo cáo doanh thu',     subKey: 'admin.sub.reports',        fallbackSub: 'Phân tích doanh thu và món bán chạy' },
   '/admin/profile':         { titleKey: 'admin.nav.profile',        fallbackTitle: 'Hồ sơ & Cài đặt',       subKey: 'admin.sub.profile',        fallbackSub: 'Thông tin tài khoản và tùy chọn giao diện' },
 };

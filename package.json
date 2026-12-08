@@ -25,6 +25,7 @@
     "react-select": "^5.10.2",
     "react-slick": "^0.31.0",
     "slick-carousel": "^2.0.0",
+    "three": "^0.187.0",
     "yet-another-react-lightbox": "^3.32.2"
   },
   "devDependencies": {

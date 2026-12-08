@@ -17,6 +17,7 @@ const links = [
   { to: '/About', labelKey: 'nav.about' },
   { to: '/Blog', labelKey: 'nav.blog' },
   { to: '/Contact', labelKey: 'nav.contact' },
+  { to: '/RestaurantArchitecture', labelKey: 'nav.architecture' },
 ];
 
 const DEFAULT_AVATAR = '/images/default-avatar.svg';

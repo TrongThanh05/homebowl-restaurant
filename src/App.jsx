@@ -8,6 +8,7 @@ import Reservation from './pages/Reservation';
 import Blog from './pages/Blog';
 import BlogDetail from './pages/BlogDetail';
 import Contact from './pages/Contact';
+import RestaurantArchitecture from './pages/RestaurantArchitecture';
 import AdminApp from './admin/AdminApp';
 import ProfilePage from './pages/ProfilePage';
 import ReservationHistoryPage from './pages/ReservationHistoryPage';
@@ -29,6 +30,7 @@ export default function App() {
         <Route path="/Blog" element={<Blog />} />
         <Route path="/Blog/:slug" element={<BlogDetail />} />
         <Route path="/Contact" element={<Contact />} />
+        <Route path="/RestaurantArchitecture" element={<RestaurantArchitecture />} />
 
         {/* ── Trang khách hàng (yêu cầu đăng nhập) ── */}
         <Route path="/profile" element={
