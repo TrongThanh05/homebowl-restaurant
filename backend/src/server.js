@@ -4,12 +4,18 @@
 import { env } from './config/env.js';
 import { getPool, closePool } from './config/database.js';
 import { createApp } from './app.js';
+import { validateStartupConfig } from './services/reservations.service.js';
 
 async function bootstrap() {
   console.log('[Server] Connecting to database...');
   try {
     await getPool();
     console.log('[Server] Database connected successfully.');
+    try {
+      await validateStartupConfig();
+    } catch (cfgErr) {
+      console.warn('[Server] Could not validate reservation settings:', cfgErr.message);
+    }
   } catch (err) {
     console.error('[Server] Database connection failed:', err.message);
     console.warn('[Server] Starting server anyway; database requests will retry on demand.');

@@ -505,3 +505,80 @@
     border-right: none;
   }
 }
+
+/* ════════════════════════════════════════════════════════════
+   MENU PRE-ORDER TABLE (RESERVATION)
+   ════════════════════════════════════════════════════════════ */
+.mpo-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mpo-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+
+.mpo-search-wrap .adm-search-icon {
+  position: absolute;
+  left: 11px;
+  font-size: 13px;
+  color: #6c757d;
+  pointer-events: none;
+}
+
+.mpo-search-input {
+  width: 100%;
+  padding-left: 34px !important;
+  border: none !important;
+  outline: none;
+  box-shadow: none !important;
+  background-color: #f3f4f6;
+}
+
+.mpo-search-input:focus {
+  border: none !important;
+  box-shadow: 0 0 0 2px rgba(236, 29, 37, 0.14) !important;
+  background-color: #ffffff;
+}
+
+.mpo-filter-select {
+  width: auto;
+  min-width: max-content;
+  max-width: 100%;
+  flex: 0 1 auto;
+  padding-right: 28px;
+}
+
+.mpo-bestseller-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.mpo-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.mpo-sort-btn .adm-sort-icon {
+  opacity: 0.45;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.mpo-sort-btn .adm-sort-icon.active {
+  opacity: 1;
+  color: #ec1d25;
+}

@@ -5,6 +5,16 @@ import { badRequest, notFound } from '../utils/errors.js';
 import { SUPPORTED_LANGS } from '../utils/lang.js';
 
 const VALID_STATUSES = ['AVAILABLE', 'OCCUPIED', 'RESERVED', 'OUT_OF_SERVICE'];
+const VALID_TABLE_TYPES = ['STANDARD', 'VIP', 'OUTDOOR'];
+
+function normalizeTableType(raw, fallback = 'STANDARD') {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const val = String(raw).trim().toUpperCase();
+  if (!VALID_TABLE_TYPES.includes(val)) {
+    throw badRequest(`Loại bàn không hợp lệ. Chỉ chấp nhận: ${VALID_TABLE_TYPES.join(', ')}`);
+  }
+  return val;
+}
 
 export async function listTables(query) {
   const status = query.status || null;
@@ -21,10 +31,11 @@ export async function getTableById(id) {
 }
 
 export async function createTable(body) {
-  const { code, area, capacity } = body;
+  const { code, area, capacity, table_type } = body;
   if (!code || !code.trim()) throw badRequest('Mã bàn là bắt buộc');
   if (!capacity || Number(capacity) <= 0) throw badRequest('Sức chứa phải lớn hơn 0');
-  return tablesRepo.createTable(code.trim(), area, Number(capacity));
+  const normalizedType = normalizeTableType(table_type, 'STANDARD');
+  return tablesRepo.createTable(code.trim(), area, Number(capacity), normalizedType);
 }
 
 export async function updateTable(id, body) {
@@ -33,7 +44,11 @@ export async function updateTable(id, body) {
   if (body.capacity !== undefined && Number(body.capacity) <= 0) {
     throw badRequest('Sức chứa phải lớn hơn 0');
   }
-  return tablesRepo.updateTable(Number(id), body);
+  const payload = { ...body };
+  if (body.table_type !== undefined) {
+    payload.table_type = normalizeTableType(body.table_type, table.table_type || 'STANDARD');
+  }
+  return tablesRepo.updateTable(Number(id), payload);
 }
 
 export async function updateTableStatus(id, body) {

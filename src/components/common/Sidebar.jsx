@@ -44,19 +44,33 @@ const Sidebar = ({ isOpen, onClose }) => {
               {t('nav.blog')}
             </Link>
           </li>
-          <li className="t-center m-b-33">
+          <li className="t-center m-b-13">
             <Link to="/Contact" className="txt19" onClick={onClose}>
               {t('nav.contact')}
             </Link>
           </li>
+          <li className="t-center m-b-33">
+            <Link
+              to="/RestaurantArchitecture"
+              className="txt19"
+              onClick={onClose}
+            >
+              {t('nav.architecture')}
+            </Link>
+          </li>
 
-          <li className="t-center">
+          <li className="t-center m-b-13">
             <Link
               to="/Reservation"
               className="btn3 flex-c-m size13 txt11 trans-0-4 m-l-r-auto"
               onClick={onClose}
             >
               {t('nav.reservation')}
+            </Link>
+          </li>
+          <li className="t-center">
+            <Link to="/ReservationLookup" className="txt19" onClick={onClose}>
+              {t('reservationLookup.navLabel')}
             </Link>
           </li>
         </ul>

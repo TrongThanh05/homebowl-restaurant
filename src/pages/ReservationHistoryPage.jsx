@@ -60,6 +60,10 @@ function ReservationDetail({ id, onBack, t }) {
       <div className="resv-detail-card">
         <div className="resv-detail-grid">
           <div className="resv-detail-field">
+            <span className="resv-detail-field__label">{t('booking.success.codeLabel')}</span>
+            <span className="resv-detail-field__value font-weight-bold">{detail.reservation_code || `#${detail.id}`}</span>
+          </div>
+          <div className="resv-detail-field">
             <span className="resv-detail-field__label">{t('reservations.date')}</span>
             <span className="resv-detail-field__value">{formatDateTime(detail.reserved_at)}</span>
           </div>
@@ -175,6 +179,7 @@ export default function ReservationHistoryPage() {
                   <table className="resv-table" aria-label={t('reservations.title')}>
                     <thead>
                       <tr>
+                        <th>{t('booking.success.codeLabel')}</th>
                         <th>{t('reservations.date')}</th>
                         <th>{t('reservations.status')}</th>
                         <th>{t('reservations.table')}</th>
@@ -185,6 +190,7 @@ export default function ReservationHistoryPage() {
                     <tbody>
                       {data.items.map((r) => (
                         <tr key={r.id} className="resv-table__row">
+                          <td className="font-weight-bold">{r.reservation_code || `#${r.id}`}</td>
                           <td className="resv-table__date">{formatDateTime(r.reserved_at)}</td>
                           <td><StatusPill status={r.status} t={t} /></td>
                           <td>

@@ -22,16 +22,17 @@ export async function findTableById(id) {
   return result.recordset[0] || null;
 }
 
-export async function createTable(code, area, capacity) {
+export async function createTable(code, area, capacity, tableType = 'STANDARD') {
   const pool = await getPool();
   const result = await pool.request()
     .input('code', sql.NVarChar, code)
     .input('area', sql.NVarChar, area ?? null)
     .input('capacity', sql.Int, capacity)
+    .input('tableType', sql.NVarChar(30), tableType || 'STANDARD')
     .query(`
-      INSERT INTO dining_tables (code, area, capacity)
+      INSERT INTO dining_tables (code, area, capacity, table_type)
       OUTPUT INSERTED.*
-      VALUES (@code, @area, @capacity)
+      VALUES (@code, @area, @capacity, @tableType)
     `);
   return result.recordset[0];
 }
@@ -65,6 +66,10 @@ export async function updateTable(id, fields) {
     sets.push('capacity = @capacity');
     req.input('capacity', sql.Int, fields.capacity);
   }
+  if (fields.table_type !== undefined) {
+    sets.push('table_type = @tableType');
+    req.input('tableType', sql.NVarChar(30), fields.table_type);
+  }
   if (!sets.length) return findTableById(id);
   const result = await req.query(`
     UPDATE dining_tables SET ${sets.join(', ')}
@@ -93,10 +98,16 @@ export async function syncTableStatusTx(tableId, transaction) {
       WHERE table_id = @tableId AND status IN ('OPEN', 'SERVING');
 
       SELECT COUNT(1) AS active_reservations
-      FROM reservations WITH (UPDLOCK, HOLDLOCK)
-      WHERE table_id = @tableId
-        AND status = 'CONFIRMED'
-        AND reserved_at BETWEEN DATEADD(HOUR, -2, SYSDATETIME()) AND DATEADD(HOUR, 2, SYSDATETIME());
+      FROM reservations r WITH (UPDLOCK, HOLDLOCK)
+      WHERE r.status = 'CONFIRMED'
+        AND r.reserved_at BETWEEN DATEADD(HOUR, -2, SYSDATETIME()) AND DATEADD(HOUR, 2, SYSDATETIME())
+        AND (
+          r.table_id = @tableId
+          OR EXISTS (
+            SELECT 1 FROM reservation_tables rt WITH (UPDLOCK, HOLDLOCK)
+            WHERE rt.reservation_id = r.id AND rt.table_id = @tableId
+          )
+        );
     `);
 
   const table = result.recordsets[0]?.[0];

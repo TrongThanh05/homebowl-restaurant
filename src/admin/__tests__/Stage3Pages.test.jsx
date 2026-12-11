@@ -60,7 +60,7 @@ describe('Stage 3 Admin Pages', () => {
   it('ReservationsPage creates walk-in reservation via POST /admin/reservations', async () => {
     const user = userEvent.setup();
     adminApi.get.mockImplementation((url) => {
-      if (url === '/reservations') {
+      if (url === '/admin/reservations') {
         return Promise.resolve({ data: { data: { items: [], meta: { total: 0 } } } });
       }
       if (url === '/tables') {

@@ -1,55 +1,49 @@
 // src/services/reservations.service.js
+// Nghiệp vụ đặt bàn trực tuyến, kiểm tra bàn trống, chống trùng trong transaction & phân quyền chuyển trạng thái
 
+import crypto from 'node:crypto';
 import * as defaultReservationsRepo from '../repositories/reservations.repository.js';
 import { syncTableStatusTx as defaultSyncTableStatusTx } from '../repositories/tables.repository.js';
 import { getPool as defaultGetPool, sql } from '../config/database.js';
-import { badRequest, notFound, conflict } from '../utils/errors.js';
+import { createNotificationService } from './notification.service.js';
+import { badRequest, forbidden, notFound, conflict } from '../utils/errors.js';
+import { toVietnamWallClock } from '../utils/timezone.js';
+import {
+  VALID_STATUSES,
+  RESERVATION_TRANSITIONS,
+  STATUS_ROLE_PERMISSIONS,
+  normalizeReservationSettings,
+  normalizePhoneDigits,
+  validateCustomerContact,
+  validatePublicReservationPayload,
+  validateAvailabilityQuery,
+  validateLayoutQuery,
+  validateReservationCode,
+  validateCustomerCancelPayload,
+  validateAdminListQuery,
+  validateStatusPatchPayload,
+  validateTableIds,
+  validatePreOrderItems,
+  validateGuests,
+  parseSlotDateTime,
+} from '../validators/reservations.validator.js';
+import {
+  toPublicReservationDto,
+  toAdminReservationDto,
+  toAvailabilityResponseDto,
+} from '../dtos/reservations.dto.js';
 
 export const RESERVATION_CONFLICT_HOURS = 2;
+export { VALID_STATUSES, RESERVATION_TRANSITIONS, STATUS_ROLE_PERMISSIONS };
 
-export const VALID_STATUSES = ['PENDING', 'CONFIRMED', 'CANCELLED', 'NO_SHOW', 'COMPLETED'];
-
-export const RESERVATION_TRANSITIONS = Object.freeze({
-  PENDING: ['CONFIRMED', 'CANCELLED'],
-  CONFIRMED: ['COMPLETED', 'NO_SHOW', 'CANCELLED'],
-  CANCELLED: [],
-  NO_SHOW: [],
-  COMPLETED: [],
-});
-
-function validateCustomerContact(body) {
-  const fullName = typeof body?.full_name === 'string' ? body.full_name.trim() : '';
-  if (!fullName || fullName.length > 150) {
-    throw badRequest('Tên khách hàng là bắt buộc (tối đa 150 ký tự)');
+function extractCurrentTableIds(row) {
+  if (Array.isArray(row?.tables) && row.tables.length > 0) {
+    return row.tables.map((t) => Number(t.id)).filter((id) => Number.isInteger(id) && id > 0);
   }
-
-  const phone = typeof body?.phone === 'string' ? body.phone.trim() : '';
-  if (!phone) {
-    throw badRequest('Số điện thoại là bắt buộc');
+  if (row?.table_id) {
+    return [Number(row.table_id)];
   }
-  if (phone.length > 20 || !/^[0-9+\-\s().]{6,20}$/.test(phone)) {
-    throw badRequest('Số điện thoại không hợp lệ');
-  }
-
-  const email = body?.email !== undefined && body?.email !== null && String(body.email).trim() !== ''
-    ? String(body.email).trim()
-    : null;
-  if (email && (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
-    throw badRequest('Định dạng email không hợp lệ');
-  }
-
-  return { fullName, phone, email };
-}
-
-function parseDateBoundary(val, endOfDay = false) {
-  if (!val) return null;
-  const s = String(val).trim();
-  if (!s) return null;
-  const d = /^\d{4}-\d{2}-\d{2}$/.test(s)
-    ? new Date(`${s}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}`)
-    : new Date(s);
-  if (isNaN(d.getTime())) throw badRequest('Định dạng ngày lọc không hợp lệ');
-  return d;
+  return [];
 }
 
 export function createReservationsService({
@@ -60,187 +54,544 @@ export function createReservationsService({
     const pool = await getPool();
     return new sql.Transaction(pool);
   },
+  notificationService = createNotificationService(),
+  nowProvider = () => new Date(),
+  logger = console,
 } = {}) {
-  async function validateTableAssignment(tableId, guests, reservedAt, excludeReservationId, tx) {
-    const table = await repo.findTableByIdTx(tableId, tx);
-    if (!table) throw notFound('Bàn không tồn tại');
-    if (table.status === 'OUT_OF_SERVICE') {
-      throw conflict('Bàn đang ngừng phục vụ (OUT_OF_SERVICE)', 'TABLE_OUT_OF_SERVICE');
+  async function loadSettings() {
+    if (typeof repo.getReservationSettings !== 'function') {
+      return normalizeReservationSettings({});
     }
-    if (Number(table.capacity) < Number(guests)) {
+    const raw = await repo.getReservationSettings();
+    const { settings, errors } = normalizeReservationSettings(raw, { collectErrors: true });
+    if (errors.length > 0) {
+      logger.warn?.('[ReservationConfig]', errors.join(' | '));
+    }
+    return settings;
+  }
+
+  async function validateStartupConfig() {
+    if (typeof repo.getReservationSettings !== 'function') return;
+    const raw = await repo.getReservationSettings();
+    const { settings, errors } = normalizeReservationSettings(raw, { collectErrors: true });
+    if (errors.length > 0) {
+      logger.warn?.('[ReservationConfig] Cấu hình đặt bàn trong site_settings có cảnh báo:', errors.join(' | '));
+    } else {
+      logger.info?.(
+        `[ReservationConfig] Đã nạp cấu hình: ${settings.openTime}–${settings.closeTime} (nhận đặt cuối ${settings.lastSlotTime}), tối đa ${settings.maxGuests} khách, giữ bàn ${settings.holdMinutes} phút.`
+      );
+    }
+    return settings;
+  }
+
+  async function generateUniqueReservationCode(tx) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const code = `HB-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      if (typeof repo.reservationCodeExistsTx !== 'function') {
+        return code;
+      }
+      const exists = await repo.reservationCodeExistsTx(code, tx);
+      if (!exists) return code;
+    }
+    throw conflict('Không thể sinh mã đặt bàn duy nhất, vui lòng thử lại', 'CODE_GENERATION_FAILED');
+  }
+
+  async function validateTablesAssignmentTx(tableIds, guests, reservedAt, settings, excludeReservationId, tx) {
+    if (!tableIds || tableIds.length === 0) return [];
+
+    let tables;
+    if (typeof repo.findTablesByIdsTx === 'function') {
+      tables = await repo.findTablesByIdsTx(tableIds, tx);
+    } else {
+      const found = [];
+      for (const tid of tableIds) {
+        const t = await repo.findTableByIdTx(tid, tx);
+        if (t) found.push(t);
+      }
+      tables = found;
+    }
+
+    if (tables.length !== tableIds.length) {
+      throw notFound('Một hoặc nhiều bàn được chọn không tồn tại');
+    }
+
+    const outOfService = tables.find((t) => t.status === 'OUT_OF_SERVICE');
+    if (outOfService) {
       throw conflict(
-        `Sức chứa bàn ${table.code} (${table.capacity} chỗ) nhỏ hơn số khách (${guests})`,
+        `Bàn ${outOfService.code} đang ngừng phục vụ (OUT_OF_SERVICE)`,
+        'TABLE_OUT_OF_SERVICE'
+      );
+    }
+
+    const totalCapacity = tables.reduce((sum, t) => sum + Number(t.capacity || 0), 0);
+    if (totalCapacity < Number(guests)) {
+      const codes = tables.map((t) => t.code).join(', ');
+      throw conflict(
+        `Tổng sức chứa (${totalCapacity} chỗ) của bàn ${codes} nhỏ hơn số khách (${guests})`,
         'TABLE_CAPACITY_EXCEEDED'
       );
     }
-    const overlap = await repo.findConflictingReservationTx(
-      tableId,
-      reservedAt,
-      RESERVATION_CONFLICT_HOURS,
-      excludeReservationId,
-      tx
-    );
+
+    let overlap = null;
+    if (typeof repo.findConflictingReservationsForTablesTx === 'function') {
+      overlap = await repo.findConflictingReservationsForTablesTx(
+        tableIds,
+        reservedAt,
+        settings.holdMinutes,
+        settings.pendingHoldMinutes,
+        excludeReservationId,
+        tx
+      );
+    } else if (typeof repo.findConflictingReservationTx === 'function') {
+      for (const tid of tableIds) {
+        overlap = await repo.findConflictingReservationTx(
+          tid,
+          reservedAt,
+          RESERVATION_CONFLICT_HOURS,
+          excludeReservationId,
+          tx
+        );
+        if (overlap) break;
+      }
+    }
+
     if (overlap) {
+      if (overlap.conflict_type === 'ORDER') {
+        throw conflict(
+          'Bàn đang có đơn hàng phục vụ (OPEN/SERVING) trong khung giờ này',
+          'RESERVATION_TIME_CONFLICT'
+        );
+      }
       throw conflict(
-        `Bàn ${table.code} đã có đặt bàn khác trong khoảng ±${RESERVATION_CONFLICT_HOURS} giờ`,
+        `Bàn đã có lượt đặt khác trong khoảng ±${settings.holdMinutes} phút`,
         'RESERVATION_TIME_CONFLICT'
       );
     }
-    return table;
+
+    return tables;
+  }
+
+  async function resolvePreOrderItemsTx(rawItems, tx) {
+    if (!Array.isArray(rawItems) || rawItems.length === 0) return [];
+    const ids = rawItems.map((i) => i.menu_item_id);
+    if (typeof repo.findMenuItemsByIdsTx !== 'function') {
+      throw badRequest('Hệ thống chưa hỗ trợ tra cứu món đặt trước');
+    }
+    const dbItems = await repo.findMenuItemsByIdsTx(ids, tx);
+    const byId = new Map(dbItems.map((m) => [Number(m.id), m]));
+
+    return rawItems.map((entry) => {
+      const found = byId.get(Number(entry.menu_item_id));
+      if (!found) {
+        throw notFound(`Món ăn #${entry.menu_item_id} không tồn tại`);
+      }
+      if (!found.is_available) {
+        throw conflict(`Món "${found.name}" hiện đang tạm hết hoặc ngừng phục vụ`, 'MENU_ITEM_UNAVAILABLE');
+      }
+      return {
+        menu_item_id: Number(found.id),
+        quantity: entry.quantity,
+        unit_price: Number(found.price),
+        note: entry.note ?? null,
+      };
+    });
+  }
+
+  async function getAvailability(query = {}) {
+    const settings = await loadSettings();
+    const { slot, guests } = validateAvailabilityQuery(query, settings, nowProvider());
+    const tables = await repo.listTablesWithAvailability({
+      reservedAtVnLocal: slot.vnLocalString,
+      holdMinutes: settings.holdMinutes,
+      pendingHoldMinutes: settings.pendingHoldMinutes,
+    });
+    return toAvailabilityResponseDto({ slot, guests, settings, tables });
+  }
+
+  async function getRestaurantLayout(query = {}) {
+    const settings = await loadSettings();
+    const { floor, slot } = validateLayoutQuery(query, settings);
+    const { items, tables } = await repo.listLayoutWithAvailability({
+      floor,
+      reservedAtVnLocal: slot ? slot.vnLocalString : null,
+      holdMinutes: settings.holdMinutes,
+      pendingHoldMinutes: settings.pendingHoldMinutes,
+    });
+
+    return {
+      slot: slot
+        ? { date: slot.vnDate, time: slot.vnTime, reserved_at: slot.vnIsoString }
+        : null,
+      config: {
+        open_time: settings.openTime,
+        close_time: settings.closeTime,
+        last_slot_time: settings.lastSlotTime,
+        slot_minutes: settings.slotMinutes,
+        max_guests: settings.maxGuests,
+        hold_minutes: settings.holdMinutes,
+      },
+      items,
+      tables: tables.map((t) => ({
+        ...t,
+        table_type: t.table_type || 'STANDARD',
+      })),
+    };
   }
 
   async function createPublic(body, user = null) {
-    const { fullName, phone, email } = validateCustomerContact(body);
-    if (!body?.reserved_at) throw badRequest('Thời gian đặt bàn là bắt buộc');
+    const settings = await loadSettings();
+    const payload = validatePublicReservationPayload(body, settings, nowProvider());
 
-    const reservedDate = new Date(body.reserved_at);
-    if (isNaN(reservedDate.getTime())) throw badRequest('Thời gian đặt bàn không hợp lệ');
-    if (reservedDate <= new Date()) throw badRequest('Thời gian đặt bàn phải là thời điểm trong tương lai');
+    const tx = await createTransaction();
+    await tx.begin();
+    let created;
+    try {
+      if (payload.tableIds.length > 0) {
+        await validateTablesAssignmentTx(
+          payload.tableIds,
+          payload.guests,
+          payload.slot.date,
+          settings,
+          null,
+          tx
+        );
+      }
 
-    const guestsNum = Number(body.guests);
-    if (!Number.isInteger(guestsNum) || guestsNum <= 0) {
-      throw badRequest('Số khách phải là số nguyên lớn hơn 0');
+      const resolvedItems = await resolvePreOrderItemsTx(payload.items, tx);
+
+      const customer = await repo.findOrCreateCustomer(
+        payload.fullName,
+        payload.phone,
+        payload.email,
+        tx,
+        user?.id ?? null
+      );
+
+      const reservationCode = await generateUniqueReservationCode(tx);
+
+      created = await repo.createReservation(
+        customer.id,
+        payload.slot.date,
+        payload.guests,
+        payload.note,
+        {
+          reservationCode,
+          guestName: payload.fullName,
+          guestPhone: payload.phone,
+          guestEmail: payload.email,
+          tableIds: payload.tableIds,
+          tableId: payload.tableIds[0] ?? null,
+          tableType: payload.tableType,
+          occasion: payload.occasion,
+          seatingPreference: payload.seatingPreference,
+          promoCode: payload.promoCode,
+          items: resolvedItems,
+          status: 'PENDING',
+        },
+        tx
+      );
+
+      await tx.commit();
+    } catch (err) {
+      try { await tx.rollback(); } catch { /* ignore */ }
+      throw err;
     }
 
-    const customer = await repo.findOrCreateCustomer(fullName, phone, email, null, user?.id ?? null);
-    return repo.createReservation(customer.id, reservedDate, guestsNum, body.note ?? null);
+    try {
+      await notificationService.sendReservationReceived({
+        reservationCode: created.reservation_code,
+        customerName: payload.fullName,
+        email: payload.email || created.guest_email || created.customer_email,
+        reservedAt: payload.slot.vnIsoString,
+        guests: payload.guests,
+      });
+    } catch {
+      /* Notification stub errors must not fail booking */
+    }
+
+    return toPublicReservationDto(created);
   }
 
   async function createAdmin(body) {
+    const settings = await loadSettings();
     const { fullName, phone, email } = validateCustomerContact(body);
-    const reservedDate = body?.reserved_at ? new Date(body.reserved_at) : new Date();
-    if (isNaN(reservedDate.getTime())) throw badRequest('Thời gian đặt bàn không hợp lệ');
 
-    const guestsNum = Number(body?.guests);
-    if (!Number.isInteger(guestsNum) || guestsNum <= 0) {
-      throw badRequest('Số khách phải là số nguyên lớn hơn 0');
-    }
+    const slot = body?.reserved_at || body?.date || body?.time
+      ? parseSlotDateTime({ date: body.date, time: body.time, reserved_at: body.reserved_at })
+      : toVietnamWallClock(nowProvider());
 
-    const tableId = body?.table_id ? Number(body.table_id) : null;
-    const requestedStatus = body?.status || (tableId ? 'CONFIRMED' : 'PENDING');
+    const guestsNum = validateGuests(body?.guests, 200);
+    const tableIds = validateTableIds(body?.table_ids, body?.table_id);
+    const rawItems = validatePreOrderItems(body?.items ?? body?.pre_order_items);
+
+    const requestedStatus = body?.status
+      ? String(body.status).trim().toUpperCase()
+      : (tableIds.length > 0 ? 'CONFIRMED' : 'PENDING');
     if (!['PENDING', 'CONFIRMED'].includes(requestedStatus)) {
       throw badRequest('Đặt bàn mới chỉ có thể ở trạng thái PENDING hoặc CONFIRMED');
+    }
+    if (requestedStatus === 'CONFIRMED' && tableIds.length === 0) {
+      throw badRequest('Vui lòng gán ít nhất một bàn khi tạo đặt bàn ở trạng thái CONFIRMED');
     }
 
     const tx = await createTransaction();
     await tx.begin();
     try {
-      if (tableId) {
-        await validateTableAssignment(tableId, guestsNum, reservedDate, null, tx);
+      if (tableIds.length > 0) {
+        await validateTablesAssignmentTx(tableIds, guestsNum, slot.date, settings, null, tx);
       }
+      const resolvedItems = await resolvePreOrderItemsTx(rawItems, tx);
       const customer = await repo.findOrCreateCustomer(fullName, phone, email, tx);
+      const reservationCode = await generateUniqueReservationCode(tx);
+
       const created = await repo.createReservation(
         customer.id,
-        reservedDate,
+        slot.date,
         guestsNum,
         body?.note ?? null,
-        { tableId, status: requestedStatus },
+        {
+          reservationCode,
+          guestName: fullName,
+          guestPhone: phone,
+          guestEmail: email,
+          tableIds,
+          tableId: tableIds[0] ?? null,
+          tableType: body?.table_type ?? null,
+          occasion: body?.occasion ?? null,
+          seatingPreference: body?.seating_preference ?? null,
+          items: resolvedItems,
+          status: requestedStatus,
+        },
         tx
       );
-      if (tableId) {
-        await syncTableStatusTx(tableId, tx);
+
+      for (const tid of tableIds) {
+        await syncTableStatusTx(tid, tx);
       }
+
       await tx.commit();
-      return created;
+      return toAdminReservationDto(created);
     } catch (err) {
       try { await tx.rollback(); } catch { /* ignore */ }
       throw err;
     }
   }
 
-  async function listReservations(query) {
-    const page = Math.max(1, parseInt(query.page || '1', 10));
-    const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '10', 10)));
-    const status = query.status || null;
-    const from = parseDateBoundary(query.from, false);
-    const to = parseDateBoundary(query.to, true);
-    const search = query.search?.trim() || null;
-
-    if (status && !VALID_STATUSES.includes(status)) {
-      throw badRequest(`Trạng thái không hợp lệ. Các giá trị hợp lệ: ${VALID_STATUSES.join(', ')}`);
+  async function lookupByCode(rawCode) {
+    const code = validateReservationCode(rawCode);
+    const found = await repo.findReservationByCode(code);
+    if (!found) {
+      throw notFound('Không tìm thấy thông tin đặt bàn với mã đã nhập');
     }
-
-    const [items, total] = await Promise.all([
-      repo.listReservations({ status, from, to, search, page, pageSize }),
-      repo.countReservations({ status, from, to, search }),
-    ]);
-
-    return { items, meta: { page, pageSize, total } };
+    return toPublicReservationDto(found, { maskContact: true });
   }
 
-  async function getReservationById(id) {
-    const r = await repo.findReservationById(Number(id));
-    if (!r) throw notFound('Đặt bàn không tồn tại');
-    return r;
-  }
-
-  async function updateReservation(id, body) {
-    const rid = Number(id);
-    if (!Number.isInteger(rid) || rid <= 0) throw badRequest('ID đặt bàn không hợp lệ');
-
-    if (body?.status !== undefined && !VALID_STATUSES.includes(body.status)) {
-      throw badRequest(`Trạng thái không hợp lệ. Các giá trị hợp lệ: ${VALID_STATUSES.join(', ')}`);
-    }
+  async function cancelByCode(rawCode, body = {}, actorUser = null) {
+    const code = validateReservationCode(rawCode);
+    const { phone, reason } = validateCustomerCancelPayload(body);
 
     const tx = await createTransaction();
     await tx.begin();
+    let updated;
     try {
-      const current = await repo.findReservationById(rid, tx);
+      const current = await repo.findReservationByCode(code, tx);
+      if (!current) {
+        throw notFound('Không tìm thấy thông tin đặt bàn với mã đã nhập');
+      }
+
+      const isOwnerUser = Boolean(
+        actorUser?.id && current.customer_user_id && Number(actorUser.id) === Number(current.customer_user_id)
+      );
+      const expectedDigits = normalizePhoneDigits(current.guest_phone ?? current.customer_phone ?? '');
+      const providedDigits = normalizePhoneDigits(phone);
+      const isPhoneMatch = Boolean(expectedDigits && providedDigits && expectedDigits === providedDigits);
+
+      if (!isOwnerUser && !isPhoneMatch) {
+        if (!phone) {
+          throw badRequest('Vui lòng nhập số điện thoại đã dùng khi đặt bàn để xác nhận hủy');
+        }
+        throw forbidden('Số điện thoại xác nhận không khớp với lượt đặt bàn này');
+      }
+
+      if (!['PENDING', 'CONFIRMED'].includes(current.status)) {
+        throw conflict(
+          `Không thể hủy lượt đặt bàn đang ở trạng thái ${current.status}`,
+          'INVALID_RESERVATION_TRANSITION'
+        );
+      }
+
+      const cancelNote = reason
+        ? (current.note ? `${current.note} [Khách tự hủy: ${reason}]` : `[Khách tự hủy: ${reason}]`).slice(0, 500)
+        : current.note;
+
+      updated = await repo.updateReservation(
+        current.id,
+        {
+          status: 'CANCELLED',
+          ...(reason ? { note: cancelNote } : {}),
+        },
+        tx
+      );
+
+      const affectedTableIds = extractCurrentTableIds(current);
+      for (const tid of affectedTableIds) {
+        await syncTableStatusTx(tid, tx);
+      }
+
+      await tx.commit();
+    } catch (err) {
+      try { await tx.rollback(); } catch { /* ignore */ }
+      throw err;
+    }
+
+    try {
+      await notificationService.sendReservationStatusChanged({
+        reservationCode: updated.reservation_code,
+        status: updated.status,
+        customerName: updated.guest_name ?? updated.customer_name,
+        email: updated.guest_email ?? updated.customer_email,
+        reservedAt: updated.reserved_at,
+      });
+    } catch {
+      /* ignore notification stub error */
+    }
+
+    return toPublicReservationDto(updated, { maskContact: true });
+  }
+
+  async function listReservations(query = {}) {
+    const { page, pageSize, status, dateVn, fromVn, toVn, search } = validateAdminListQuery(query);
+    const [rows, total] = await Promise.all([
+      repo.listReservations({ status, dateVn, fromVn, toVn, search, page, pageSize }),
+      repo.countReservations({ status, dateVn, fromVn, toVn, search }),
+    ]);
+    return {
+      items: rows.map(toAdminReservationDto),
+      meta: { page, pageSize, limit: pageSize, total },
+    };
+  }
+
+  async function getReservationById(id) {
+    const rid = Number(id);
+    if (!Number.isInteger(rid) || rid <= 0) throw badRequest('ID đặt bàn không hợp lệ');
+    const r = await repo.findReservationById(rid);
+    if (!r) throw notFound('Đặt bàn không tồn tại');
+    return toAdminReservationDto(r);
+  }
+
+  async function updateReservation(id, body, actorUser = undefined) {
+    const rid = Number(id);
+    if (!Number.isInteger(rid) || rid <= 0) throw badRequest('ID đặt bàn không hợp lệ');
+
+    const patch = validateStatusPatchPayload(body);
+    const settings = await loadSettings();
+
+    const tx = await createTransaction();
+    await tx.begin();
+    let current;
+    let updated;
+    try {
+      current = await repo.findReservationById(rid, tx);
       if (!current) throw notFound('Đặt bàn không tồn tại');
 
-      if (body?.status !== undefined && body.status !== current.status) {
+      if (patch.status !== undefined && patch.status !== current.status) {
+        // Kiểm tra phân quyền chi tiết theo hành động ở backend
+        if (actorUser !== undefined) {
+          const allowedRoles = STATUS_ROLE_PERMISSIONS[patch.status] || ['MANAGER', 'ADMIN'];
+          if (!actorUser?.roleName || !allowedRoles.includes(actorUser.roleName)) {
+            throw forbidden(
+              `Vai trò ${actorUser?.roleName || 'hiện tại'} không được phép chuyển đặt bàn sang trạng thái ${patch.status}`
+            );
+          }
+        }
+
         const allowed = RESERVATION_TRANSITIONS[current.status] || [];
-        if (!allowed.includes(body.status)) {
+        if (!allowed.includes(patch.status)) {
           throw conflict(
-            `Không thể chuyển trạng thái đặt bàn từ ${current.status} sang ${body.status}`,
+            `Không thể chuyển trạng thái đặt bàn từ ${current.status} sang ${patch.status}`,
             'INVALID_RESERVATION_TRANSITION'
           );
         }
       }
 
-      const nextStatus = body?.status ?? current.status;
-      const nextGuests = body?.guests !== undefined ? Number(body.guests) : Number(current.guests);
-      if (!Number.isInteger(nextGuests) || nextGuests <= 0) {
-        throw badRequest('Số khách phải là số nguyên lớn hơn 0');
+      // WAITER chỉ được chuyển trạng thái hoàn tất / không đến, không tự ý sửa thông tin đặt bàn hoặc gán/đổi bàn khi chưa có quyền MANAGER/ADMIN
+      if (
+        actorUser !== undefined &&
+        actorUser?.roleName === 'WAITER' &&
+        (patch.tableIds !== undefined || patch.guests !== undefined || patch.slot !== undefined)
+      ) {
+        throw forbidden('Nhân viên phục vụ chỉ được cập nhật trạng thái hoàn tất hoặc không đến');
       }
 
-      const nextReservedAt = body?.reserved_at ? new Date(body.reserved_at) : new Date(current.reserved_at);
-      if (isNaN(nextReservedAt.getTime())) throw badRequest('Thời gian đặt bàn không hợp lệ');
+      const nextStatus = patch.status ?? current.status;
+      const nextGuests = patch.guests !== undefined ? patch.guests : Number(current.guests);
+      const nextReservedAt = patch.slot ? patch.slot.date : new Date(current.reserved_at);
 
-      const nextTableId = body?.table_id !== undefined
-        ? (body.table_id ? Number(body.table_id) : null)
-        : current.table_id;
+      const currentTableIds = extractCurrentTableIds(current);
+      const nextTableIds = patch.tableIds !== undefined ? patch.tableIds : currentTableIds;
 
-      if (nextTableId && ['PENDING', 'CONFIRMED'].includes(nextStatus)) {
-        await validateTableAssignment(nextTableId, nextGuests, nextReservedAt, rid, tx);
+      if (nextStatus === 'CONFIRMED' && nextTableIds.length === 0) {
+        throw badRequest('Vui lòng gán ít nhất một bàn phù hợp trước khi xác nhận đặt bàn');
       }
 
-      const updated = await repo.updateReservation(rid, {
-        ...(body?.status !== undefined ? { status: body.status } : {}),
-        ...(body?.table_id !== undefined ? { table_id: nextTableId } : {}),
-        ...(body?.note !== undefined ? { note: body.note } : {}),
-        ...(body?.reserved_at !== undefined ? { reserved_at: nextReservedAt } : {}),
-        ...(body?.guests !== undefined ? { guests: nextGuests } : {}),
-      }, tx);
-
-      if (current.table_id && current.table_id !== nextTableId) {
-        await syncTableStatusTx(current.table_id, tx);
+      if (nextTableIds.length > 0 && ['PENDING', 'CONFIRMED'].includes(nextStatus)) {
+        await validateTablesAssignmentTx(nextTableIds, nextGuests, nextReservedAt, settings, rid, tx);
       }
-      if (nextTableId) {
-        await syncTableStatusTx(nextTableId, tx);
+
+      let nextNote = patch.note;
+      if (nextNote === undefined && patch.rejectionReason && nextStatus === 'REJECTED') {
+        const prefix = `[Lý do từ chối: ${patch.rejectionReason}]`;
+        nextNote = current.note ? `${current.note} ${prefix}`.slice(0, 500) : prefix;
+      }
+
+      const updateFields = {};
+      if (patch.status !== undefined) updateFields.status = patch.status;
+      if (patch.tableIds !== undefined) {
+        updateFields.table_ids = nextTableIds;
+        updateFields.table_id = nextTableIds[0] ?? null;
+      }
+      if (nextNote !== undefined) updateFields.note = nextNote;
+      if (patch.slot !== undefined) updateFields.reserved_at = patch.slot.date;
+      if (patch.guests !== undefined) updateFields.guests = nextGuests;
+
+      updated = await repo.updateReservation(rid, updateFields, tx);
+
+      const affectedTableIds = [...new Set([...currentTableIds, ...nextTableIds])];
+      for (const tid of affectedTableIds) {
+        await syncTableStatusTx(tid, tx);
       }
 
       await tx.commit();
-      return updated;
     } catch (err) {
       try { await tx.rollback(); } catch { /* ignore */ }
       throw err;
     }
+
+    if (patch.status !== undefined && patch.status !== current.status) {
+      try {
+        await notificationService.sendReservationStatusChanged({
+          reservationCode: updated.reservation_code,
+          status: updated.status,
+          customerName: updated.guest_name ?? updated.customer_name,
+          email: updated.guest_email ?? updated.customer_email,
+          reservedAt: updated.reserved_at,
+        });
+      } catch {
+        /* ignore notification stub error */
+      }
+    }
+
+    return toAdminReservationDto(updated);
   }
 
   return {
+    validateStartupConfig,
+    getAvailability,
+    getRestaurantLayout,
     createPublic,
     createAdmin,
+    lookupByCode,
+    cancelByCode,
     listReservations,
     getReservationById,
     updateReservation,
@@ -249,8 +600,13 @@ export function createReservationsService({
 
 const defaultService = createReservationsService();
 
+export const validateStartupConfig = defaultService.validateStartupConfig;
+export const getAvailability = defaultService.getAvailability;
+export const getRestaurantLayout = defaultService.getRestaurantLayout;
 export const createPublic = defaultService.createPublic;
 export const createAdmin = defaultService.createAdmin;
+export const lookupByCode = defaultService.lookupByCode;
+export const cancelByCode = defaultService.cancelByCode;
 export const listReservations = defaultService.listReservations;
 export const getReservationById = defaultService.getReservationById;
 export const updateReservation = defaultService.updateReservation;

@@ -1,60 +1,12 @@
 // src/pages/Reservation.jsx
-import { useState, useMemo } from 'react';
-import DatePicker from 'react-datepicker';
-import Select from 'react-select';
+// Trang đặt bàn trực tuyến: giữ nguyên format giao diện cũ, kết nối ReservationForm + sơ đồ bàn theo thời gian thực
+
 import { getImage } from '../utils/images';
 import { useLanguage } from '../i18n/languageContext';
-import {
-  timeOptions,
-  selectCustomStyles,
-  renderCustomDatePickerHeader,
-} from '../utils/reservationConstants';
-import SpecialRequestInput, {
-  getSpecialRequestLabel,
-} from '../components/common/SpecialRequestInput';
+import ReservationForm from '../components/reservation/ReservationForm.jsx';
 
 export default function Reservation() {
   const { t } = useLanguage();
-
-  const peopleOptions = useMemo(
-    () =>
-      Array.from({ length: 12 }, (_, i) => {
-        const count = i + 1;
-        const label =
-          count === 1
-            ? t('booking.people.one', { count })
-            : t('booking.people.other', { count });
-        return { value: String(count), label };
-      }),
-    [t],
-  );
-
-  const [startDate, setStartDate] = useState(new Date());
-  const [selectedTime, setSelectedTime] = useState(timeOptions[0]);
-  const [peopleCount, setPeopleCount] = useState('1');
-  const selectedPeople =
-    peopleOptions.find((opt) => opt.value === peopleCount) || peopleOptions[0];
-  const [formData, setFormData] = useState({
-    name: '',
-    phone: '',
-  });
-  const [specialRequestKey, setSpecialRequestKey] = useState('');
-  const [specialRequestNote, setSpecialRequestNote] = useState('');
-
-  const handleChange = (e) => {
-    setFormData((prev) => ({
-      ...prev,
-      [e.target.name]: e.target.value,
-    }));
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    const requestText = getSpecialRequestLabel(specialRequestKey, specialRequestNote, t);
-    alert(
-      `${t('booking.submit')}:\n${t('booking.date')}: ${startDate.toLocaleDateString()}\n${t('booking.time')}: ${selectedTime?.value}\n${t('booking.people')}: ${selectedPeople?.label}\n${t('booking.name')}: ${formData.name}\n${t('booking.phone')}: ${formData.phone}\n${t('booking.specialRequest')}: ${requestText}`,
-    );
-  };
 
   return (
     <>
@@ -79,120 +31,7 @@ export default function Reservation() {
                 </h3>
               </div>
 
-              <form
-                className="wrap-form-reservation size22 m-l-r-auto"
-                onSubmit={handleSubmit}
-              >
-                <div className="row">
-                  <div className="col-md-4">
-                    {/* Date */}
-                    <span className="txt9">{t('booking.date')}</span>
-
-                    <div className="wrap-inputdate pos-relative txt10 size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                      <DatePicker
-                        selected={startDate}
-                        onChange={(date) => setStartDate(date)}
-                        className="bo-rad-10 sizefull txt10 p-l-20 border-0"
-                        dateFormat="dd/MM/yyyy"
-                        renderCustomHeader={renderCustomDatePickerHeader}
-                      />
-                      <i
-                        className="btn-calendar fa fa-calendar ab-r-m hov-pointer m-r-18"
-                        aria-hidden="true"
-                      ></i>
-                    </div>
-                  </div>
-
-                  <div className="col-md-4">
-                    {/* Time */}
-                    <span className="txt9">{t('booking.time')}</span>
-
-                    <div className="wrap-inputtime size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                      <Select
-                        value={selectedTime}
-                        onChange={setSelectedTime}
-                        options={timeOptions}
-                        styles={selectCustomStyles}
-                        isSearchable={false}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-md-4">
-                    {/* People */}
-                    <span className="txt9">{t('booking.people')}</span>
-
-                    <div className="wrap-inputpeople size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                      <Select
-                        value={selectedPeople}
-                        onChange={(option) => setPeopleCount(option.value)}
-                        options={peopleOptions}
-                        styles={selectCustomStyles}
-                        isSearchable={false}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="row">
-                  <div className="col-md-4">
-                    {/* Name */}
-                    <span className="txt9">{t('booking.name')}</span>
-
-                    <div className="wrap-inputname size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                      <input
-                        className="bo-rad-10 sizefull txt10 p-l-20 border-0"
-                        type="text"
-                        name="name"
-                        placeholder={t('booking.name')}
-                        value={formData.name}
-                        onChange={handleChange}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-md-4">
-                    {/* Phone */}
-                    <span className="txt9">{t('booking.phone')}</span>
-
-                    <div className="wrap-inputphone size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                      <input
-                        className="bo-rad-10 sizefull txt10 p-l-20 border-0"
-                        type="tel"
-                        name="phone"
-                        placeholder={t('booking.phone')}
-                        value={formData.phone}
-                        onChange={handleChange}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-md-4">
-                    {/* Special Request */}
-                    <span className="txt9">{t('booking.specialRequest')}</span>
-
-                    <div className="wrap-inputemail size12 bo2 bo-rad-10 m-t-3 m-b-23 bgwhite">
-                      <SpecialRequestInput
-                        requestKey={specialRequestKey}
-                        customNote={specialRequestNote}
-                        onRequestKeyChange={setSpecialRequestKey}
-                        onCustomNoteChange={setSpecialRequestNote}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="wrap-btn-booking flex-c-m m-t-6">
-                  <button
-                    type="submit"
-                    className="btn3 flex-c-m size13 txt11 trans-0-4"
-                  >
-                    {t('booking.submit')}
-                  </button>
-                </div>
-              </form>
+              <ReservationForm mode="full" idPrefix="resv-page" />
             </div>
           </div>
 

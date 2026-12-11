@@ -12,12 +12,14 @@ import {
   deleteLayoutItem,
   saveLayoutBatch,
 } from '../controllers/layout.controller.js';
+import { getRestaurantLayout } from '../controllers/reservations.controller.js';
 
 const router = createRouter();
 
-// Public endpoints for /RestaurantArchitecture
+// Public endpoints for /RestaurantArchitecture and online reservation layout
 router.get('/layout', getLayout);
 router.get('/layout/tables', getPublicTables);
+router.get('/restaurant/layout', getRestaurantLayout);
 
 // Write endpoints restricted strictly to MANAGER (401 if unauthenticated, 403 otherwise)
 router.post('/layout', authenticate, requireRole('MANAGER'), createLayoutItem);

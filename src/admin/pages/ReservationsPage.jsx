@@ -1,7 +1,8 @@
 // src/admin/pages/ReservationsPage.jsx
-// Quản lý đặt bàn: lọc theo trạng thái/ngày, xác nhận, gán bàn, hủy, no-show, hoàn tất
+// Quản lý đặt bàn: lọc theo trạng thái/ngày, xác nhận, từ chối, hủy, gán nhiều bàn, hoàn tất, không đến
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAuth } from '../../context/useAuth.js';
 import { createAdminReservation, getReservations, updateReservation } from '../services/reservationsService.js';
 import { getTables } from '../services/tablesService.js';
 import { formatDateTime } from '../utils/adminFormat.js';
@@ -14,31 +15,64 @@ const FILTER_TABS = [
   { value: '', label: 'Tất cả' },
   { value: 'PENDING', label: 'Chờ xác nhận' },
   { value: 'CONFIRMED', label: 'Đã xác nhận' },
+  { value: 'REJECTED', label: 'Đã từ chối' },
   { value: 'COMPLETED', label: 'Hoàn tất' },
   { value: 'NO_SHOW', label: 'Không đến' },
   { value: 'CANCELLED', label: 'Đã hủy' },
 ];
 
 const TRANSITIONS = {
-  PENDING: ['CONFIRMED', 'CANCELLED'],
+  PENDING: ['CONFIRMED', 'REJECTED', 'CANCELLED'],
   CONFIRMED: ['COMPLETED', 'NO_SHOW', 'CANCELLED'],
+  REJECTED: [],
   CANCELLED: [],
   NO_SHOW: [],
   COMPLETED: [],
 };
 
+const STATUS_ROLE_PERMISSIONS = {
+  CONFIRMED: ['MANAGER', 'ADMIN'],
+  REJECTED: ['MANAGER', 'ADMIN'],
+  CANCELLED: ['MANAGER', 'ADMIN'],
+  COMPLETED: ['WAITER', 'MANAGER', 'ADMIN'],
+  NO_SHOW: ['WAITER', 'MANAGER', 'ADMIN'],
+};
+
 const STATUS_OPTION_LABEL = {
   CONFIRMED: 'Xác nhận (CONFIRMED)',
+  REJECTED: 'Từ chối (REJECTED)',
   COMPLETED: 'Hoàn tất (COMPLETED)',
   NO_SHOW: 'Không đến (NO_SHOW)',
   CANCELLED: 'Hủy đặt bàn (CANCELLED)',
 };
 
+const TABLE_TYPE_LABELS = {
+  STANDARD: 'Thường',
+  VIP: 'VIP',
+  OUTDOOR: 'Ngoài trời',
+};
+
+function extractReservationTableIds(r) {
+  if (Array.isArray(r?.table_ids) && r.table_ids.length > 0) {
+    return r.table_ids.map(Number);
+  }
+  if (Array.isArray(r?.tables) && r.tables.length > 0) {
+    return r.tables.map((t) => Number(t.id));
+  }
+  if (r?.table_id) return [Number(r.table_id)];
+  return [];
+}
+
 export default function ReservationsPage() {
+  const { user } = useAuth();
+  const roleName = user?.roleName || '';
+  const canManageReservations = ['ADMIN', 'MANAGER'].includes(roleName);
+
   const [data, setData] = useState({ items: [], meta: { total: 0 } });
   const [tables, setTables] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const [page, setPage] = useState(1);
   const [filterStatus, setFilterStatus] = useState('');
@@ -48,14 +82,15 @@ export default function ReservationsPage() {
   // Modal xử lý đặt bàn
   const [selected, setSelected] = useState(null);
   const [newStatus, setNewStatus] = useState('');
-  const [tableId, setTableId] = useState('');
+  const [selectedTableIds, setSelectedTableIds] = useState([]);
+  const [rejectionReason, setRejectionReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [upError, setUpError] = useState('');
 
-  // Walk-in / Admin create modal
+  // Walk-in / Admin create modal (chỉ MANAGER/ADMIN)
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [walkInForm, setWalkInForm] = useState({
-    full_name: '', phone: '', email: '', guests: '2', table_id: '', note: '',
+    full_name: '', phone: '', email: '', guests: '2', table_ids: [], note: '',
   });
   const [walkInSaving, setWalkInSaving] = useState(false);
   const [walkInError, setWalkInError] = useState('');
@@ -63,9 +98,9 @@ export default function ReservationsPage() {
   const fetchList = useCallback(async (targetPage, status, dateVal, searchVal) => {
     return getReservations({
       page: targetPage,
-      pageSize: 15,
+      limit: 15,
       ...(status ? { status } : {}),
-      ...(dateVal ? { from: dateVal, to: dateVal } : {}),
+      ...(dateVal ? { date: dateVal } : {}),
       ...(searchVal?.trim() ? { search: searchVal.trim() } : {}),
     });
   }, []);
@@ -94,6 +129,7 @@ export default function ReservationsPage() {
   async function reload() {
     setLoading(true);
     setError('');
+    setActionError('');
     try {
       const [res, tbls] = await Promise.all([fetchList(page, filterStatus, filterDate, search), getTables()]);
       setData(res || { items: [], meta: { total: 0 } });
@@ -105,33 +141,68 @@ export default function ReservationsPage() {
     }
   }
 
-  const visibleRows = useMemo(() => {
-    return (data.items || []).filter((r) => {
-      if (filterDate) {
-        const d = r.reserved_at ? new Date(r.reserved_at).toISOString().slice(0, 10) : '';
-        if (d !== filterDate) return false;
-      }
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        const hay = `${r.customer_name || r.full_name || ''} ${r.customer_phone || r.phone || ''} ${r.table_code || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [data.items, filterDate, search]);
+  const visibleRows = useMemo(() => data.items || [], [data.items]);
 
   function openDetail(r) {
     setSelected(r);
     setNewStatus('');
-    setTableId(r.table_id ? String(r.table_id) : '');
+    setSelectedTableIds(extractReservationTableIds(r));
+    setRejectionReason('');
     setUpError('');
+  }
+
+  function toggleModalTable(tid) {
+    setSelectedTableIds((prev) =>
+      prev.includes(tid) ? prev.filter((id) => id !== tid) : [...prev, tid]
+    );
+  }
+
+  function toggleWalkInTable(tid) {
+    setWalkInForm((prev) => {
+      const exists = prev.table_ids.includes(tid);
+      return {
+        ...prev,
+        table_ids: exists ? prev.table_ids.filter((id) => id !== tid) : [...prev.table_ids, tid],
+      };
+    });
+  }
+
+  async function handleQuickAction(r, targetStatus) {
+    setActionError('');
+    try {
+      const patch = { status: targetStatus };
+      if (targetStatus === 'CONFIRMED') {
+        const currentIds = extractReservationTableIds(r);
+        if (currentIds.length === 0) {
+          openDetail(r);
+          setNewStatus('CONFIRMED');
+          return;
+        }
+        patch.table_ids = currentIds;
+      }
+      await updateReservation(r.id, patch);
+      reload();
+    } catch (err) {
+      setActionError(err.response?.data?.error?.message || err.message);
+    }
   }
 
   async function handleSave(e) {
     e.preventDefault();
     if (!selected) return;
-    if (!newStatus && tableId === String(selected.table_id || '')) {
-      setUpError('Vui lòng chọn trạng thái mới hoặc bàn để cập nhật');
+
+    const currentIds = extractReservationTableIds(selected);
+    const tablesChanged =
+      selectedTableIds.length !== currentIds.length ||
+      selectedTableIds.some((id) => !currentIds.includes(id));
+
+    if (!newStatus && !tablesChanged) {
+      setUpError('Vui lòng chọn trạng thái mới hoặc thay đổi bàn để cập nhật');
+      return;
+    }
+
+    if (newStatus === 'CONFIRMED' && selectedTableIds.length === 0) {
+      setUpError('Vui lòng gán ít nhất một bàn trước khi xác nhận đặt bàn');
       return;
     }
 
@@ -140,7 +211,12 @@ export default function ReservationsPage() {
     try {
       const patch = {};
       if (newStatus) patch.status = newStatus;
-      if (tableId) patch.table_id = Number(tableId);
+      if (canManageReservations && tablesChanged) {
+        patch.table_ids = selectedTableIds;
+      }
+      if (newStatus === 'REJECTED' && rejectionReason.trim()) {
+        patch.rejection_reason = rejectionReason.trim();
+      }
       await updateReservation(selected.id, patch);
       setSelected(null);
       reload();
@@ -165,11 +241,11 @@ export default function ReservationsPage() {
         phone: walkInForm.phone.trim(),
         ...(walkInForm.email.trim() ? { email: walkInForm.email.trim() } : {}),
         guests: Number(walkInForm.guests) || 2,
-        ...(walkInForm.table_id ? { table_id: Number(walkInForm.table_id) } : {}),
+        ...(walkInForm.table_ids.length > 0 ? { table_ids: walkInForm.table_ids } : {}),
         ...(walkInForm.note.trim() ? { note: walkInForm.note.trim() } : {}),
       });
       setWalkInOpen(false);
-      setWalkInForm({ full_name: '', phone: '', email: '', guests: '2', table_id: '', note: '' });
+      setWalkInForm({ full_name: '', phone: '', email: '', guests: '2', table_ids: [], note: '' });
       reload();
     } catch (err) {
       setWalkInError(err.response?.data?.error?.message || err.message);
@@ -178,15 +254,23 @@ export default function ReservationsPage() {
     }
   }
 
-  const allowedNext = selected ? TRANSITIONS[selected.status] || [] : [];
+  const allowedNext = useMemo(() => {
+    if (!selected) return [];
+    const base = TRANSITIONS[selected.status] || [];
+    return base.filter((st) => (STATUS_ROLE_PERMISSIONS[st] || []).includes(roleName));
+  }, [selected, roleName]);
+
   const assignableTables = tables.filter((t) => t.status !== 'OUT_OF_SERVICE');
+  const selectedTotalCapacity = assignableTables
+    .filter((t) => selectedTableIds.includes(t.id))
+    .reduce((sum, t) => sum + Number(t.capacity || 0), 0);
 
   const columns = [
     {
-      key: 'id',
-      label: 'Mã',
+      key: 'reservation_code',
+      label: 'Mã đặt bàn',
       sortable: true,
-      render: (r) => <span className="adm-fw-700 adm-text-accent">#{r.id}</span>,
+      render: (r) => <span className="adm-fw-700 adm-text-accent">{r.reservation_code || `#${r.id}`}</span>,
     },
     {
       key: 'customer_name',
@@ -237,16 +321,53 @@ export default function ReservationsPage() {
       align: 'right',
       searchable: false,
       render: (r) => (
-        <button
-          type="button"
-          className="adm-btn adm-btn--outline adm-btn--sm"
-          onClick={(e) => {
-            e.stopPropagation();
-            openDetail(r);
-          }}
-        >
-          <i className="fas fa-sliders-h" aria-hidden="true" /> Xử lý
-        </button>
+        <div className="d-inline-flex flex-wrap justify-content-end" style={{ gap: '6px' }}>
+          {canManageReservations && r.status === 'PENDING' && (
+            <>
+              <button
+                type="button"
+                className="adm-btn adm-btn--primary adm-btn--sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleQuickAction(r, 'CONFIRMED');
+                }}
+              >
+                Xác nhận
+              </button>
+              <button
+                type="button"
+                className="adm-btn adm-btn--danger adm-btn--sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openDetail(r);
+                  setNewStatus('REJECTED');
+                }}
+              >
+                Từ chối
+              </button>
+              <button
+                type="button"
+                className="adm-btn adm-btn--outline adm-btn--sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleQuickAction(r, 'CANCELLED');
+                }}
+              >
+                Hủy
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="adm-btn adm-btn--outline adm-btn--sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              openDetail(r);
+            }}
+          >
+            <i className="fas fa-sliders-h" aria-hidden="true" /> Chi tiết
+          </button>
+        </div>
       ),
     },
   ];
@@ -257,20 +378,22 @@ export default function ReservationsPage() {
         <div className="adm-page-header__left">
           <h1 className="adm-page-title">Đặt bàn</h1>
           <p className="adm-page-subtitle">
-            Xác nhận đặt bàn, gán bàn trống và theo dõi trạng thái khách đến
+            Xác nhận đặt bàn, từ chối, gán bàn trống và theo dõi trạng thái khách đến
           </p>
         </div>
         <div className="adm-page-header__actions">
-          <button
-            type="button"
-            className="adm-btn adm-btn--primary adm-btn--sm"
-            onClick={() => {
-              setWalkInError('');
-              setWalkInOpen(true);
-            }}
-          >
-            <i className="fas fa-plus" aria-hidden="true" /> Đặt bàn / Walk-in
-          </button>
+          {canManageReservations && (
+            <button
+              type="button"
+              className="adm-btn adm-btn--primary adm-btn--sm"
+              onClick={() => {
+                setWalkInError('');
+                setWalkInOpen(true);
+              }}
+            >
+              <i className="fas fa-plus" aria-hidden="true" /> Đặt bàn / Walk-in
+            </button>
+          )}
           <button
             type="button"
             className="adm-btn adm-btn--outline adm-btn--sm"
@@ -282,6 +405,8 @@ export default function ReservationsPage() {
           </button>
         </div>
       </div>
+
+      {actionError && <AlertBox type="error">{actionError}</AlertBox>}
 
       <DataTable
         columns={columns}
@@ -297,18 +422,39 @@ export default function ReservationsPage() {
         }}
         searchable
         searchValue={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Tìm khách, SĐT, bàn..."
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(1);
+        }}
+        searchPlaceholder="Tìm mã, khách, SĐT..."
         toolbarExtra={
-          <input
-            type="date"
-            className="adm-input"
-            style={{ width: 160 }}
-            aria-label="Lọc theo ngày đặt bàn"
-            title="Lọc ngày trên trang hiện tại (lọc SQL theo ngày: cần backend)"
-            value={filterDate}
-            onChange={(e) => setFilterDate(e.target.value)}
-          />
+          <div className="d-flex align-items-center" style={{ gap: '6px' }}>
+            <input
+              type="date"
+              className="adm-input"
+              style={{ width: 160 }}
+              aria-label="Lọc theo ngày đặt bàn"
+              value={filterDate}
+              onChange={(e) => {
+                setLoading(true);
+                setFilterDate(e.target.value);
+                setPage(1);
+              }}
+            />
+            {filterDate && (
+              <button
+                type="button"
+                className="adm-btn adm-btn--outline adm-btn--sm"
+                onClick={() => {
+                  setLoading(true);
+                  setFilterDate('');
+                  setPage(1);
+                }}
+              >
+                Xóa ngày
+              </button>
+            )}
+          </div>
         }
         page={page}
         pageSize={15}
@@ -324,12 +470,12 @@ export default function ReservationsPage() {
 
       {selected && (
         <FormModal
-          title={`Xử lý đặt bàn #${selected.id}`}
+          title={`Xử lý đặt bàn ${selected.reservation_code || `#${selected.id}`}`}
           onClose={() => setSelected(null)}
           onSubmit={handleSave}
           submitLabel="Lưu thay đổi"
           loading={saving}
-          maxWidth={500}
+          maxWidth={560}
         >
           {upError && <AlertBox type="error">{upError}</AlertBox>}
 
@@ -341,9 +487,10 @@ export default function ReservationsPage() {
               </div>
             </div>
             <div>
-              <div className="adm-info-item__label">Điện thoại</div>
+              <div className="adm-info-item__label">Điện thoại / Email</div>
               <div className="adm-info-item__value">
                 {selected.customer_phone || selected.phone || '—'}
+                {selected.customer_email ? ` · ${selected.customer_email}` : ''}
               </div>
             </div>
             <div>
@@ -359,11 +506,30 @@ export default function ReservationsPage() {
             </div>
           </div>
 
-          {selected.note && (
-            <div className="adm-alert adm-alert--info mb-3">
-              <span>
-                <strong>Ghi chú:</strong> {selected.note}
-              </span>
+          {(selected.promo_code || selected.note) && (
+            <div className="adm-alert adm-alert--info mb-3 flex-column align-items-start">
+              {selected.promo_code && <div><strong>Mã ưu đãi:</strong> {selected.promo_code}</div>}
+              {selected.note && <div><strong>Ghi chú:</strong> {selected.note}</div>}
+            </div>
+          )}
+
+          {selected.items?.length > 0 && (
+            <div className="border rounded p-2 mb-3 bg-light">
+              <div className="small font-weight-bold mb-1">Món ăn khách đặt trước</div>
+              <ul className="list-unstyled mb-1 small">
+                {selected.items.map((item) => (
+                  <li key={item.menu_item_id} className="d-flex justify-content-between">
+                    <span>{item.name} × {item.quantity}</span>
+                    <span className="font-weight-bold">
+                      {Number(item.line_total ?? item.unit_price * item.quantity).toLocaleString('vi-VN')} ₫
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="d-flex justify-content-between small font-weight-bold border-top pt-1">
+                <span>Tổng tạm tính</span>
+                <span className="text-danger">{Number(selected.pre_order_total || 0).toLocaleString('vi-VN')} ₫</span>
+              </div>
             </div>
           )}
 
@@ -389,39 +555,66 @@ export default function ReservationsPage() {
             </div>
           )}
 
-          <div className="adm-form-group mb-0">
-            <label htmlFor="resv-table-id" className="adm-label">
-              Gán bàn phục vụ
-            </label>
-            <select
-              id="resv-table-id"
-              className="adm-select"
-              value={tableId}
-              onChange={(e) => setTableId(e.target.value)}
-              disabled={saving}
-            >
-              <option value="">— Chưa gán bàn —</option>
-              {assignableTables.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.code} {t.area ? `(${t.area})` : ''} — {t.capacity} chỗ ({t.status})
-                </option>
-              ))}
-            </select>
-          </div>
-          {selected && selected.status !== 'CANCELLED' && (
-            <div />
+          {newStatus === 'REJECTED' && (
+            <div className="adm-form-group">
+              <label htmlFor="resv-reject-reason" className="adm-label">
+                Lý do từ chối (tùy chọn)
+              </label>
+              <input
+                id="resv-reject-reason"
+                className="adm-input"
+                maxLength={300}
+                placeholder="Ví dụ: Hết bàn vào khung giờ này..."
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                disabled={saving}
+              />
+            </div>
+          )}
+
+          {canManageReservations && (
+            <div className="adm-form-group mb-0">
+              <div className="d-flex justify-content-between align-items-center mb-1">
+                <label className="adm-label mb-0">Gán bàn phục vụ (chọn một hoặc nhiều bàn)</label>
+                <span className={`small font-weight-bold ${selectedTotalCapacity >= selected.guests ? 'text-success' : 'text-danger'}`}>
+                  Sức chứa đã chọn: {selectedTotalCapacity}/{selected.guests} chỗ
+                </span>
+              </div>
+              <div className="border rounded p-2" style={{ maxHeight: 180, overflowY: 'auto' }}>
+                <div className="row">
+                  {assignableTables.map((t) => {
+                    const checked = selectedTableIds.includes(t.id);
+                    return (
+                      <div key={t.id} className="col-6 mb-1">
+                        <label className="d-flex align-items-center small mb-0" style={{ cursor: 'pointer', gap: '6px' }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleModalTable(t.id)}
+                            disabled={saving}
+                          />
+                          <span>
+                            <strong>{t.code}</strong> ({TABLE_TYPE_LABELS[t.table_type] || 'Thường'}, {t.area || '—'}, {t.capacity} chỗ)
+                          </span>
+                        </label>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           )}
         </FormModal>
       )}
 
-      {walkInOpen && (
+      {walkInOpen && canManageReservations && (
         <FormModal
           title="Tạo đặt bàn / Khách Walk-in"
           onClose={() => !walkInSaving && setWalkInOpen(false)}
           onSubmit={handleWalkInSubmit}
           submitLabel="Tạo đặt bàn"
           loading={walkInSaving}
-          maxWidth={500}
+          maxWidth={520}
         >
           {walkInError && <AlertBox type="error">{walkInError}</AlertBox>}
           <div className="adm-form-group">
@@ -457,32 +650,34 @@ export default function ReservationsPage() {
               />
             </div>
           </div>
-          <div className="row">
-            <div className="col-6 adm-form-group">
-              <label className="adm-label">Email</label>
-              <input
-                type="email"
-                className="adm-input"
-                value={walkInForm.email}
-                onChange={(e) => setWalkInForm((f) => ({ ...f, email: e.target.value }))}
-                disabled={walkInSaving}
-              />
-            </div>
-            <div className="col-6 adm-form-group">
-              <label className="adm-label">Gán bàn ngay</label>
-              <select
-                className="adm-select"
-                value={walkInForm.table_id}
-                onChange={(e) => setWalkInForm((f) => ({ ...f, table_id: e.target.value }))}
-                disabled={walkInSaving}
-              >
-                <option value="">— Chưa gán —</option>
+          <div className="adm-form-group">
+            <label className="adm-label">Email</label>
+            <input
+              type="email"
+              className="adm-input"
+              value={walkInForm.email}
+              onChange={(e) => setWalkInForm((f) => ({ ...f, email: e.target.value }))}
+              disabled={walkInSaving}
+            />
+          </div>
+          <div className="adm-form-group">
+            <label className="adm-label">Gán bàn ngay</label>
+            <div className="border rounded p-2" style={{ maxHeight: 140, overflowY: 'auto' }}>
+              <div className="row">
                 {assignableTables.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.code} ({t.capacity} chỗ)
-                  </option>
+                  <div key={t.id} className="col-6 mb-1">
+                    <label className="d-flex align-items-center small mb-0" style={{ cursor: 'pointer', gap: '6px' }}>
+                      <input
+                        type="checkbox"
+                        checked={walkInForm.table_ids.includes(t.id)}
+                        onChange={() => toggleWalkInTable(t.id)}
+                        disabled={walkInSaving}
+                      />
+                      <span>{t.code} ({t.capacity} chỗ)</span>
+                    </label>
+                  </div>
                 ))}
-              </select>
+              </div>
             </div>
           </div>
           <div className="adm-form-group mb-0">

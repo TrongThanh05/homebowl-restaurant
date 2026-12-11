@@ -25,6 +25,7 @@ const STATUS_CONFIG = {
   // Reservation status
   PENDING:        { variant: 'warn',    vi: 'Chờ xác nhận',   en: 'Pending' },
   CONFIRMED:      { variant: 'info',    vi: 'Đã xác nhận',    en: 'Confirmed' },
+  REJECTED:       { variant: 'danger',  vi: 'Đã từ chối',     en: 'Rejected' },
   NO_SHOW:        { variant: 'muted',   vi: 'Không đến',      en: 'No show' },
   COMPLETED:      { variant: 'success', vi: 'Hoàn tất',       en: 'Completed' },
 

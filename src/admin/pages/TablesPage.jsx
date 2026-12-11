@@ -25,7 +25,13 @@ const STATUS_META = {
   OUT_OF_SERVICE: { label: 'Ngưng phục vụ', variant: 'muted', icon: 'fas fa-ban' },
 };
 
-const EMPTY_FORM = { code: '', area: '', capacity: '' };
+const TABLE_TYPE_LABELS = {
+  STANDARD: 'Bàn thường',
+  VIP: 'Bàn VIP',
+  OUTDOOR: 'Ngoài trời',
+};
+
+const EMPTY_FORM = { code: '', area: '', capacity: '', table_type: 'STANDARD' };
 
 export default function TablesPage() {
   const { user } = useAuth();
@@ -185,6 +191,7 @@ export default function TablesPage() {
       code: table.code,
       area: table.area || '',
       capacity: String(table.capacity),
+      table_type: table.table_type || 'STANDARD',
     });
     setFormErrors({});
     setFormError('');
@@ -206,6 +213,7 @@ export default function TablesPage() {
         code: form.code.trim(),
         area: form.area.trim() || null,
         capacity: Number(form.capacity),
+        table_type: form.table_type || 'STANDARD',
       };
       if (editing) await updateTable(editing.id, payload);
       else await createTable(payload);
@@ -410,6 +418,10 @@ export default function TablesPage() {
               <div className="adm-info-item__value">{selectedTable.capacity} khách</div>
             </div>
             <div>
+              <div className="adm-info-item__label">Loại bàn</div>
+              <div className="adm-info-item__value">{TABLE_TYPE_LABELS[selectedTable.table_type] || 'Bàn thường'}</div>
+            </div>
+            <div>
               <div className="adm-info-item__label">Trạng thái hiện tại</div>
               <div className="adm-info-item__value">
                 <StatusBadge status={selectedTable.status} />
@@ -526,6 +538,23 @@ export default function TablesPage() {
               placeholder="Tầng 1, Sân vườn..."
               disabled={saving}
             />
+          </div>
+
+          <div className="adm-form-group">
+            <label htmlFor="tbl-type" className="adm-label">
+              Loại bàn
+            </label>
+            <select
+              id="tbl-type"
+              className="adm-select"
+              value={form.table_type}
+              onChange={(e) => setForm((f) => ({ ...f, table_type: e.target.value }))}
+              disabled={saving}
+            >
+              <option value="STANDARD">Bàn thường</option>
+              <option value="VIP">Bàn VIP</option>
+              <option value="OUTDOOR">Ngoài trời</option>
+            </select>
           </div>
 
           <div className="adm-form-group mb-0">

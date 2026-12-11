@@ -90,12 +90,24 @@ export async function listItems(categoryId, page, pageSize, lang = 'vi') {
       SELECT mi.id, mi.category_id,
              COALESCE(NULLIF(mit.name, N''), mi.name)               AS name,
              COALESCE(NULLIF(mit.description, N''), mi.description) AS description,
-             mi.price, mi.image_url, mi.is_available, mi.created_at,
+             CAST(mi.price AS FLOAT) AS price,
+             mi.image_url,
+             mi.is_available,
+             CAST(ISNULL(mi.rating, 4.5) AS FLOAT) AS rating,
+             ISNULL(sold.total_sold, 0) AS total_sold,
+             CASE WHEN ISNULL(sold.total_sold, 0) >= 3 THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS is_bestseller,
+             mi.created_at,
              COALESCE(NULLIF(mct.name, N''), mc.name)               AS category_name,
              wmi.section,
              COALESCE(wmi.sort_order, 999) AS sort_order
       FROM menu_items mi
       JOIN menu_categories mc ON mc.id = mi.category_id
+      LEFT JOIN (
+        SELECT oi.menu_item_id, SUM(oi.quantity) AS total_sold
+        FROM order_items oi
+        WHERE oi.status <> 'CANCELLED'
+        GROUP BY oi.menu_item_id
+      ) sold ON sold.menu_item_id = mi.id
       LEFT JOIN website_menu_items wmi ON wmi.menu_item_id = mi.id
       LEFT JOIN menu_item_translations mit     ON mit.menu_item_id = mi.id AND mit.lang_code = @lang
       LEFT JOIN menu_category_translations mct ON mct.category_id  = mc.id AND mct.lang_code = @lang

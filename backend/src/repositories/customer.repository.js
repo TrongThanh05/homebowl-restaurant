@@ -82,12 +82,24 @@ export async function listReservationsByUserId(userId, page, pageSize) {
     .query(`
       SELECT
         r.id,
-        r.reserved_at,
+        r.reservation_code,
+        CONVERT(VARCHAR(19), r.reserved_at, 126) + '+07:00' AS reserved_at,
         r.guests,
+        r.table_type,
+        r.occasion,
+        r.seating_preference,
         r.note,
         r.status,
-        r.created_at,
-        dt.code  AS table_code,
+        CONVERT(VARCHAR(19), r.created_at, 126) + '+07:00' AS created_at,
+        COALESCE(
+          (
+            SELECT STRING_AGG(dt2.code, ', ') WITHIN GROUP (ORDER BY dt2.code)
+            FROM reservation_tables rt
+            JOIN dining_tables dt2 ON dt2.id = rt.table_id
+            WHERE rt.reservation_id = r.id
+          ),
+          dt.code
+        ) AS table_code,
         dt.area  AS table_area
       FROM reservations r
       JOIN customers c ON c.id = r.customer_id
@@ -124,8 +136,21 @@ export async function findReservationDetailByUserIdAndId(userId, reservationId) 
     .input('userId',        sql.Int, userId)
     .input('reservationId', sql.Int, reservationId)
     .query(`
-      SELECT r.id, r.reserved_at, r.guests, r.note, r.status, r.created_at,
-             dt.code AS table_code, dt.area AS table_area, dt.capacity AS table_capacity
+      SELECT r.id,
+             r.reservation_code,
+             CONVERT(VARCHAR(19), r.reserved_at, 126) + '+07:00' AS reserved_at,
+             r.guests, r.table_type, r.occasion, r.seating_preference, r.note, r.status,
+             CONVERT(VARCHAR(19), r.created_at, 126) + '+07:00' AS created_at,
+             COALESCE(
+               (
+                 SELECT STRING_AGG(dt2.code, ', ') WITHIN GROUP (ORDER BY dt2.code)
+                 FROM reservation_tables rt
+                 JOIN dining_tables dt2 ON dt2.id = rt.table_id
+                 WHERE rt.reservation_id = r.id
+               ),
+               dt.code
+             ) AS table_code,
+             dt.area AS table_area, dt.capacity AS table_capacity
       FROM reservations r
       JOIN customers c ON c.id = r.customer_id
       LEFT JOIN dining_tables dt ON dt.id = r.table_id
@@ -155,7 +180,26 @@ export async function findReservationDetailByUserIdAndId(userId, reservationId) 
       ORDER BY mi.name
     `);
 
-  reservation.order_items = itemsResult.recordset; // [] nếu chỉ đặt bàn
+  if (itemsResult.recordset.length > 0) {
+    reservation.order_items = itemsResult.recordset;
+  } else {
+    const preOrderRes = await pool.request()
+      .input('reservationId', sql.Int, reservationId)
+      .query(`
+        SELECT
+          mi.name       AS item_name,
+          mi.price      AS unit_price,
+          ri.quantity,
+          ri.unit_price AS charged_price,
+          ri.note       AS item_note,
+          'PRE_ORDER'   AS item_status
+        FROM reservation_items ri
+        JOIN menu_items mi ON mi.id = ri.menu_item_id
+        WHERE ri.reservation_id = @reservationId
+        ORDER BY ri.id ASC
+      `);
+    reservation.order_items = preOrderRes.recordset;
+  }
   return reservation;
 }
 
