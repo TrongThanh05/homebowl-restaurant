@@ -56,11 +56,16 @@ export function toPublicReservationDto(row, { maskContact = false } = {}) {
   const rawPhone = row.guest_phone ?? row.customer_phone ?? row.phone ?? null;
   const rawEmail = row.guest_email ?? row.customer_email ?? row.email ?? null;
 
+  const reservedAtIso = formatDbDateTimeToVnIso(row.reserved_at);
+  const code = row.reservation_code || `#${row.id}`;
+
   return {
     id: row.id,
-    reservation_code: row.reservation_code || `#${row.id}`,
+    reservationCode: code,
+    reservation_code: code,
     status: row.status,
-    reserved_at: formatDbDateTimeToVnIso(row.reserved_at),
+    reservedAt: reservedAtIso,
+    reserved_at: reservedAtIso,
     guests: Number(row.guests),
     table_id: row.table_id ?? tables[0]?.id ?? null,
     table_ids: tables.map((t) => t.id),
@@ -76,6 +81,34 @@ export function toPublicReservationDto(row, { maskContact = false } = {}) {
     customer_phone: maskContact ? maskPhone(rawPhone) : rawPhone,
     customer_email: maskContact ? maskEmail(rawEmail) : rawEmail,
     created_at: formatDbDateTimeToVnIso(row.created_at),
+  };
+}
+
+export function toLookupReservationDto(row) {
+  if (!row) return null;
+  const tables = normalizeTables(row);
+  const items = normalizePreOrderItems(row);
+  const preOrderTotal = items.reduce((sum, i) => sum + i.line_total, 0);
+  const tableCodes = tables.map((t) => t.code).filter(Boolean);
+  const fullName = row.guest_name ?? row.customer_name ?? row.full_name ?? null;
+  const reservedAtIso = formatDbDateTimeToVnIso(row.reserved_at);
+  const code = row.reservation_code;
+
+  return {
+    reservationCode: code,
+    reservation_code: code,
+    status: row.status,
+    reservedAt: reservedAtIso,
+    reserved_at: reservedAtIso,
+    guests: Number(row.guests),
+    fullName,
+    customer_name: fullName,
+    note: row.note || null,
+    canCancel: Boolean(row.can_cancel),
+    table_code: tableCodes.length > 0 ? tableCodes.join(', ') : (row.table_code || null),
+    tables,
+    items,
+    pre_order_total: preOrderTotal,
   };
 }
 

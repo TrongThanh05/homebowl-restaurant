@@ -2,6 +2,7 @@
 // Kiểm tra và chuẩn hóa dữ liệu đầu vào cho chức năng đặt bàn trực tuyến
 
 import { badRequest } from '../utils/errors.js';
+import { normalizePhone } from '../utils/phone.js';
 import {
   parseVietnamDateTime,
   parseReservationTimestamp,
@@ -55,8 +56,7 @@ export const DEFAULT_RESERVATION_SETTINGS = Object.freeze({
 });
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_CHAR_RE = /^[0-9+\-\s().]{8,20}$/;
-const RESERVATION_CODE_RE = /^[A-Z0-9-]{4,20}$/;
+const RESERVATION_CODE_RE = /^HB-([A-Z2-9]{6}|[A-F0-9]{8})$/;
 
 function formatMinutesToHhMm(totalMinutes) {
   const h = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
@@ -178,27 +178,20 @@ export function normalizePhoneDigits(phone) {
 }
 
 export function validateCustomerContact(body) {
-  const fullName = typeof body?.full_name === 'string' ? body.full_name.trim() : '';
-  if (!fullName || fullName.length > 150) {
-    throw badRequest('Tên khách hàng là bắt buộc (tối đa 150 ký tự)');
+  const rawName = body?.fullName ?? body?.full_name;
+  const fullName = typeof rawName === 'string' ? rawName.trim() : '';
+  if (fullName.length < 2 || fullName.length > 150) {
+    throw badRequest('Tên khách hàng là bắt buộc (2-150 ký tự)', 'VALIDATION_ERROR');
   }
 
-  const rawPhone = typeof body?.phone === 'string' ? body.phone.trim() : '';
-  if (!rawPhone) {
-    throw badRequest('Số điện thoại là bắt buộc');
-  }
-  const digits = rawPhone.replace(/\D/g, '');
-  if (!PHONE_CHAR_RE.test(rawPhone) || digits.length < 8 || digits.length > 15) {
-    throw badRequest('Số điện thoại không hợp lệ (8-15 chữ số)');
-  }
-  const phone = rawPhone.replace(/\s+/g, ' ');
+  const phone = normalizePhone(body?.phone);
 
   const rawEmail = body?.email;
   const email = rawEmail !== undefined && rawEmail !== null && String(rawEmail).trim() !== ''
     ? String(rawEmail).trim()
     : null;
   if (email && (email.length > 150 || !EMAIL_RE.test(email))) {
-    throw badRequest('Định dạng email không hợp lệ');
+    throw badRequest('Định dạng email không hợp lệ', 'VALIDATION_ERROR');
   }
 
   return { fullName, phone, email };
@@ -256,6 +249,13 @@ export function validateOperatingHours(vnTimeInfo, settings) {
 export function validateNotInPast(vnTimeInfo, now = new Date()) {
   if (vnTimeInfo.date.getTime() <= now.getTime()) {
     throw badRequest('Thời gian đặt bàn phải là thời điểm trong tương lai');
+  }
+}
+
+export function validateLeadTime(vnTimeInfo, now = new Date(), minHours = 2) {
+  const minTimeMs = now.getTime() + minHours * 60 * 60 * 1000;
+  if (vnTimeInfo.date.getTime() < minTimeMs) {
+    throw badRequest(`Vui lòng đặt trước ít nhất ${minHours} giờ`, 'TOO_SOON');
   }
 }
 
@@ -364,12 +364,13 @@ export function validatePublicReservationPayload(body, settings, now = new Date(
   const { fullName, phone, email } = validateCustomerContact(body);
   const guests = validateGuests(body.guests, settings.maxGuests);
   const slot = parseSlotDateTime({
-    date: body.date,
-    time: body.time,
+    date: body.reservedDate ?? body.date,
+    time: body.reservedTime ?? body.time,
     reserved_at: body.reserved_at,
   });
 
   validateNotInPast(slot, now);
+  validateLeadTime(slot, now, 2);
   validateOperatingHours(slot, settings);
 
   const tableIds = validateTableIds(body.table_ids, body.table_id);
@@ -423,9 +424,33 @@ export function validateLayoutQuery(query = {}, settings) {
 export function validateReservationCode(rawCode) {
   const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
   if (!code || !RESERVATION_CODE_RE.test(code)) {
-    throw badRequest('Mã đặt bàn không hợp lệ');
+    throw badRequest('Mã đặt bàn không hợp lệ', 'VALIDATION_ERROR');
   }
   return code;
+}
+
+export function validateLookupPayload(body = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw badRequest('Dữ liệu tra cứu không hợp lệ', 'VALIDATION_ERROR');
+  }
+  const rawCode = typeof body.code === 'string' ? body.code.trim() : '';
+  const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  if (!rawCode && !rawPhone) {
+    throw badRequest('Vui lòng nhập mã đặt bàn hoặc số điện thoại', 'VALIDATION_ERROR');
+  }
+  const code = rawCode ? validateReservationCode(rawCode) : null;
+  const phone = rawPhone ? normalizePhone(rawPhone) : null;
+  return { code, phone };
+}
+
+export function validatePostCancelPayload(body = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw badRequest('Dữ liệu hủy đặt bàn không hợp lệ', 'VALIDATION_ERROR');
+  }
+  const code = validateReservationCode(body.code);
+  const phone = normalizePhone(body.phone);
+  const reason = normalizeOptionalText(body.reason, 300, 'Lý do hủy');
+  return { code, phone, reason };
 }
 
 export function validateCustomerCancelPayload(body = {}) {

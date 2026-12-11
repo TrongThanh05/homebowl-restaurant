@@ -5,10 +5,12 @@ import { sendError } from '../utils/http.js';
 import { tooManyRequests } from '../utils/errors.js';
 
 export function getClientIp(req) {
-  const forwarded = req.headers?.['x-forwarded-for'];
-  if (forwarded) {
-    const first = String(forwarded).split(',')[0].trim();
-    if (first) return first;
+  if (process.env.TRUST_PROXY === 'true') {
+    const forwarded = req.headers?.['x-forwarded-for'];
+    if (forwarded) {
+      const first = String(forwarded).split(',')[0].trim();
+      if (first) return first;
+    }
   }
   return req.socket?.remoteAddress || 'unknown';
 }

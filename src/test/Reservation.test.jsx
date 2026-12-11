@@ -24,8 +24,8 @@ vi.mock('../services/reservationPublicService.js', () => ({
   fetchRestaurantLayoutForSlot: vi.fn(),
   fetchAvailableMenuItems: vi.fn(),
   createPublicReservation: vi.fn(),
-  lookupReservationByCode: vi.fn(),
-  cancelReservationByCode: vi.fn(),
+  lookupReservation: vi.fn(),
+  cancelReservation: vi.fn(),
 }));
 
 vi.mock('../admin/services/adminApi.js', () => ({
@@ -157,7 +157,10 @@ describe('Online Reservation Frontend', () => {
     expect(tableA02).not.toBeDisabled();
     expect(tableA03).toBeDisabled();
 
-    // Bấm gửi khi chưa nhập họ tên, SĐT và chưa chọn bàn -> hiển thị lỗi ngay tại trường nhập
+    // Bấm gửi khi chưa nhập họ tên, SĐT và chưa chọn bàn -> scroll lên input đầu tiên bị thiếu, focus và hiển thị lỗi
+    const fullNameInput = screen.getByLabelText(/Họ tên/i);
+    const scrollSpy = vi.fn();
+    fullNameInput.scrollIntoView = scrollSpy;
     const submitBtn = screen.getByRole('button', { name: /Đặt bàn/i });
     await user.click(submitBtn);
     expect(
@@ -166,6 +169,13 @@ describe('Online Reservation Frontend', () => {
     expect(
       screen.getByText(/Vui lòng chọn ít nhất một bàn trống trên sơ đồ/i),
     ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(scrollSpy).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+    expect(fullNameInput).toHaveFocus();
 
     // Bảng danh sách món ăn: lọc theo bán chạy / số sao / giá, hiển thị ảnh và chọn món trực tiếp
     expect(await screen.findByAltText('Bò lúc lắc')).toBeInTheDocument();
@@ -211,7 +221,7 @@ describe('Online Reservation Frontend', () => {
     await user.click(submitBtn);
     expect(
       await screen.findByText(
-        /Tổng sức chứa các bàn đã chọn chưa đủ cho số khách/i,
+        /Số khách vượt quá tổng sức chứa của các bàn đã chọn/i,
       ),
     ).toBeInTheDocument();
 
@@ -284,45 +294,170 @@ describe('Online Reservation Frontend', () => {
     ).toBeInTheDocument();
   });
 
-  it('trang tra cứu đặt bàn tìm theo mã và tự hủy khi xác nhận SĐT', async () => {
+  it('giới hạn chọn số khách tối đa 10 người theo cấu hình', async () => {
     const user = userEvent.setup();
-    reservationPublicService.lookupReservationByCode.mockResolvedValueOnce({
-      id: 12,
-      reservation_code: 'HB-ABCDEF12',
+    renderWithProviders(<Reservation />);
+
+    await screen.findByRole('button', { name: /Bàn A01/i });
+    await user.click(screen.getByLabelText(/Số khách/i));
+    expect(await screen.findByText('10 người')).toBeInTheDocument();
+    expect(screen.queryByText('11 người')).not.toBeInTheDocument();
+    expect(reservationPublicService.createPublicReservation).not.toHaveBeenCalled();
+  });
+
+  it('hiển thị thông báo lỗi TOO_SOON khi server trả mã TOO_SOON', async () => {
+    const user = userEvent.setup();
+    const err = new Error('Too soon');
+    err.code = 'TOO_SOON';
+    reservationPublicService.createPublicReservation.mockRejectedValueOnce(err);
+
+    renderWithProviders(<Reservation />);
+
+    await user.click(await screen.findByRole('button', { name: /Bàn A01/i }));
+    await user.type(screen.getByLabelText(/Họ tên/i), 'Nguyễn An');
+    await user.type(screen.getByLabelText(/Số điện thoại/i), '0901234567');
+    await user.click(screen.getByRole('button', { name: /Đặt bàn/i }));
+
+    expect(
+      await screen.findByText(/Vui lòng đặt trước ít nhất 2 giờ/i),
+    ).toBeInTheDocument();
+  });
+
+  it('trang tra cứu đặt bàn tìm theo mã + SĐT và xác nhận/không hủy', async () => {
+    const user = userEvent.setup();
+    reservationPublicService.lookupReservation.mockResolvedValueOnce({
+      reservationCode: 'HB-ABCDEF',
       status: 'PENDING',
-      reserved_at: '2026-12-12T19:00:00+07:00',
+      reservedAt: '2026-12-12T19:00:00+07:00',
       guests: 4,
-      customer_name: 'Trần Bình',
-      customer_phone: '******4567',
+      fullName: 'Trần Bình',
       tables: [{ id: 2, code: 'A02', area: 'Tầng 1' }],
+      canCancel: true,
     });
-    reservationPublicService.cancelReservationByCode.mockResolvedValueOnce({
-      id: 12,
-      reservation_code: 'HB-ABCDEF12',
+    reservationPublicService.cancelReservation.mockResolvedValueOnce({
+      reservationCode: 'HB-ABCDEF',
       status: 'CANCELLED',
-      reserved_at: '2026-12-12T19:00:00+07:00',
+      reservedAt: '2026-12-12T19:00:00+07:00',
       guests: 4,
-      customer_name: 'Trần Bình',
-      customer_phone: '******4567',
+      fullName: 'Trần Bình',
       tables: [{ id: 2, code: 'A02', area: 'Tầng 1' }],
+      canCancel: false,
     });
 
     renderWithProviders(<ReservationLookupPage />, ['/ReservationLookup']);
 
-    await user.type(screen.getByLabelText(/Mã đặt bàn/i), 'HB-ABCDEF12');
+    await user.type(screen.getByLabelText(/Mã đặt bàn/i), 'HB-ABCDEF');
+    await user.type(screen.getByLabelText(/Số điện thoại/i), '0901234567');
     await user.click(screen.getByRole('button', { name: /Tra cứu/i }));
 
     expect(await screen.findByText('Trần Bình')).toBeInTheDocument();
+    expect(reservationPublicService.lookupReservation).toHaveBeenCalledWith({
+      code: 'HB-ABCDEF',
+      phone: '0901234567',
+    });
+
+    // Bấm Hủy đặt bàn rồi bấm Không -> không gọi API
     await user.click(screen.getByRole('button', { name: /Hủy đặt bàn/i }));
-    await user.type(
-      screen.getByLabelText(/Số điện thoại đã đặt bàn/i),
-      '0901234567',
-    );
+    await user.click(screen.getByRole('button', { name: /^Không$/i }));
+    expect(reservationPublicService.cancelReservation).not.toHaveBeenCalled();
+
+    // Bấm Hủy đặt bàn rồi bấm Xác nhận hủy -> gọi API
+    await user.click(screen.getByRole('button', { name: /Hủy đặt bàn/i }));
     await user.click(screen.getByRole('button', { name: /Xác nhận hủy/i }));
 
     expect(
       await screen.findByText(/Lượt đặt bàn đã được hủy thành công/i),
     ).toBeInTheDocument();
+  });
+
+  it('trang tra cứu ẩn nút hủy khi canCancel = false', async () => {
+    const user = userEvent.setup();
+    reservationPublicService.lookupReservation.mockResolvedValueOnce({
+      reservationCode: 'HB-XYZ234',
+      status: 'COMPLETED',
+      reservedAt: '2026-12-12T19:00:00+07:00',
+      guests: 2,
+      fullName: 'Nguyễn Văn C',
+      tables: [{ id: 1, code: 'A01', area: 'Tầng 1' }],
+      canCancel: false,
+    });
+
+    renderWithProviders(<ReservationLookupPage />, ['/ReservationLookup']);
+
+    await user.type(screen.getByLabelText(/Mã đặt bàn/i), 'HB-XYZ234');
+    await user.type(screen.getByLabelText(/Số điện thoại/i), '0909998888');
+    await user.click(screen.getByRole('button', { name: /Tra cứu/i }));
+
+    expect(await screen.findByText('Nguyễn Văn C')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Hủy đặt bàn/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('trang tra cứu cho phép nhập chỉ mã đặt bàn hoặc chỉ SĐT, và báo lỗi nếu bỏ trống cả hai', async () => {
+    const user = userEvent.setup();
+    reservationPublicService.lookupReservation
+      .mockResolvedValueOnce({
+        reservationCode: 'HB-ONLY23',
+        status: 'PENDING',
+        reservedAt: '2026-12-12T19:00:00+07:00',
+        guests: 2,
+        fullName: 'Phạm Minh',
+        tables: [{ id: 1, code: 'A01', area: 'Tầng 1' }],
+        canCancel: true,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            reservationCode: 'HB-PHONE1',
+            status: 'PENDING',
+            reservedAt: '2026-12-12T19:00:00+07:00',
+            guests: 2,
+            fullName: 'Lê Lan',
+            tables: [],
+            canCancel: true,
+          },
+          {
+            reservationCode: 'HB-PHONE2',
+            status: 'COMPLETED',
+            reservedAt: '2026-12-10T18:00:00+07:00',
+            guests: 4,
+            fullName: 'Lê Lan',
+            tables: [],
+            canCancel: false,
+          },
+        ],
+        total: 2,
+      });
+
+    renderWithProviders(<ReservationLookupPage />, ['/ReservationLookup']);
+
+    // Bỏ trống cả hai -> báo lỗi
+    await user.click(screen.getByRole('button', { name: /Tra cứu/i }));
+    expect(
+      await screen.findByText(/Vui lòng nhập mã đặt bàn hoặc số điện thoại/i),
+    ).toBeInTheDocument();
+    expect(reservationPublicService.lookupReservation).not.toHaveBeenCalled();
+
+    // Chỉ nhập mã đặt bàn
+    await user.type(screen.getByLabelText(/Mã đặt bàn/i), 'HB-ONLY23');
+    await user.click(screen.getByRole('button', { name: /Tra cứu/i }));
+    expect(await screen.findByText('Phạm Minh')).toBeInTheDocument();
+    expect(reservationPublicService.lookupReservation).toHaveBeenLastCalledWith({
+      code: 'HB-ONLY23',
+      phone: '',
+    });
+
+    // Mở hủy khi chưa nhập SĐT -> hiện ô xác nhận SĐT đã đặt bàn
+    await user.click(screen.getByRole('button', { name: /Hủy đặt bàn/i }));
+    expect(screen.getByLabelText(/Số điện thoại đã đặt bàn/i)).toBeInTheDocument();
+
+    // Xóa mã, chỉ nhập SĐT -> hiển thị danh sách nhiều đơn
+    await user.clear(screen.getByLabelText(/Mã đặt bàn/i));
+    await user.type(screen.getByLabelText(/^Số điện thoại$/i), '0901234567');
+    await user.click(screen.getByRole('button', { name: /Tra cứu/i }));
+    expect(await screen.findByText('HB-PHONE1')).toBeInTheDocument();
+    expect(screen.getByText('HB-PHONE2')).toBeInTheDocument();
   });
 
   it('trang quản trị ReservationsPage hiển thị nút xác nhận/từ chối cho MANAGER và ẩn với WAITER', async () => {

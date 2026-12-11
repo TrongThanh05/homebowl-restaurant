@@ -55,6 +55,26 @@ export function createReservationsController(reservationsService = defaultReserv
       }
     },
 
+    async lookupReservationPost(req, res) {
+      try {
+        const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+        const data = await reservationsService.lookupByCodeAndPhone(body);
+        sendSuccess(res, data);
+      } catch (err) {
+        sendError(res, err);
+      }
+    },
+
+    async cancelReservationPost(req, res) {
+      try {
+        const body = await readJsonBody(req, env.MAX_BODY_BYTES);
+        const data = await reservationsService.cancelByCodeAndPhone(body);
+        sendSuccess(res, data);
+      } catch (err) {
+        sendError(res, err);
+      }
+    },
+
     async createAdminReservation(req, res) {
       try {
         const body = await readJsonBody(req, env.MAX_BODY_BYTES);

@@ -2,7 +2,7 @@
 // Component biểu mẫu đặt bàn dùng chung giữa trang /Reservation (đầy đủ) và BookingSection (trang chủ)
 // Giữ nguyên format giao diện mẫu gốc (.wrap-form-reservation / .wrap-form-booking, .txt9, .size12.bo2.bo-rad-10, react-select, DatePicker)
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import DatePicker from 'react-datepicker';
 import Select from 'react-select';
@@ -15,6 +15,8 @@ import {
 } from '../../utils/reservationConstants.jsx';
 import TableLayoutSelector from './TableLayoutSelector.jsx';
 import MenuPreOrderTable from './MenuPreOrderTable.jsx';
+
+const FIELD_ERROR_ORDER = ['date', 'time', 'guests', 'fullName', 'phone', 'email', 'tableIds'];
 
 function formatDisplayDateTime(iso) {
   if (!iso) return '—';
@@ -135,6 +137,7 @@ export default function ReservationForm({ mode = 'full', idPrefix = 'resv' }) {
   const { t, lang } = useLanguage();
   const { user } = useAuth();
   const isFullMode = mode === 'full';
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const {
     values,
@@ -203,6 +206,22 @@ export default function ReservationForm({ mode = 'full', idPrefix = 'resv' }) {
   };
 
   if (createdReservation) {
+    const createdCode =
+      createdReservation.reservationCode || createdReservation.reservation_code;
+
+    const handleCopyCode = async () => {
+      if (!createdCode) return;
+      try {
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(createdCode);
+        }
+        setCopiedCode(true);
+        setTimeout(() => setCopiedCode(false), 2500);
+      } catch {
+        setCopiedCode(true);
+      }
+    };
+
     const tableSummary =
       createdReservation.tables?.length > 0
         ? createdReservation.tables
@@ -230,7 +249,8 @@ export default function ReservationForm({ mode = 'full', idPrefix = 'resv' }) {
           </h4>
         </div>
 
-        <p className="text-muted mb-3">{t('booking.success.description')}</p>
+        <p className="text-muted mb-2">{t('booking.success.description')}</p>
+        <p className="small text-info mb-3">{t('booking.success.saveHint')}</p>
 
         <div className="bg-light border rounded p-3 mb-3">
           <div className="row">
@@ -238,11 +258,20 @@ export default function ReservationForm({ mode = 'full', idPrefix = 'resv' }) {
               <div className="small text-muted">
                 {t('booking.success.codeLabel')}
               </div>
-              <div
-                className="h5 font-weight-bold text-danger mb-0"
-                data-testid="created-reservation-code"
-              >
-                {createdReservation.reservation_code}
+              <div className="d-flex align-items-center flex-wrap" style={{ gap: '8px' }}>
+                <div
+                  className="h4 font-weight-bold text-danger mb-0"
+                  data-testid="created-reservation-code"
+                >
+                  {createdCode}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary"
+                  onClick={handleCopyCode}
+                >
+                  {copiedCode ? t('booking.success.copied') : t('booking.success.copyCode')}
+                </button>
               </div>
             </div>
             <div className="col-sm-6 mb-2">
@@ -295,7 +324,7 @@ export default function ReservationForm({ mode = 'full', idPrefix = 'resv' }) {
 
         <div className="d-flex flex-wrap" style={{ gap: '10px' }}>
           <Link
-            to={`/ReservationLookup?code=${encodeURIComponent(createdReservation.reservation_code)}`}
+            to={`/ReservationLookup?code=${encodeURIComponent(createdCode || '')}`}
             className="btn3 flex-c-m size13 txt11 trans-0-4 px-4"
           >
             {t('booking.success.lookupAction')}
@@ -312,9 +341,37 @@ export default function ReservationForm({ mode = 'full', idPrefix = 'resv' }) {
     );
   }
 
+  const scrollToFirstError = (errors) => {
+    const firstKey = FIELD_ERROR_ORDER.find((key) => Boolean(errors?.[key]));
+    if (!firstKey || typeof document === 'undefined') return;
+    const targetId = `${idPrefix}-${firstKey}`;
+    const runScroll = () => {
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (firstKey !== 'tableIds' && typeof el.focus === 'function') {
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          el.focus();
+        }
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(runScroll);
+    } else {
+      runScroll();
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    await submit({ requireTableSelection: isFullMode });
+    await submit({
+      requireTableSelection: isFullMode,
+      onValidationError: scrollToFirstError,
+    });
   };
 
   const dateField = (colClass) => (
@@ -509,17 +566,19 @@ export default function ReservationForm({ mode = 'full', idPrefix = 'resv' }) {
 
           {menuPreOrderSection}
 
-          <TableLayoutSelector
-            tables={tables}
-            layoutItems={layoutItems}
-            selectedTableIds={selectedTableIds}
-            onToggleTable={toggleTableSelection}
-            guests={values.guests}
-            loading={layoutLoading}
-            error={layoutError}
-            onRetry={reloadLayout}
-            validationError={fieldErrors.tableIds || ''}
-          />
+          <div id={`${idPrefix}-tableIds`}>
+            <TableLayoutSelector
+              tables={tables}
+              layoutItems={layoutItems}
+              selectedTableIds={selectedTableIds}
+              onToggleTable={toggleTableSelection}
+              guests={values.guests}
+              loading={layoutLoading}
+              error={layoutError}
+              onRetry={reloadLayout}
+              validationError={fieldErrors.tableIds || ''}
+            />
+          </div>
         </>
       ) : (
         <>

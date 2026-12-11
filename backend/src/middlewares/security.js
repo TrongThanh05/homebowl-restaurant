@@ -17,13 +17,12 @@ export function securityMiddleware(req, res, next) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
 
-  // CORS
+  // CORS: chỉ cho phép các origin được cấu hình (không dùng '*')
+  const allowedOrigins = env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : ['http://localhost:5173'];
   const origin = req.headers['origin'];
-  if (origin && env.CORS_ORIGINS.includes(origin)) {
+  if (origin && allowedOrigins.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-  } else if (env.CORS_ORIGINS.length === 0) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
   }
 
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');

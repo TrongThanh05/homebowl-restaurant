@@ -214,7 +214,7 @@ test('Biên khung giờ (09:30 và 21:00 UTC+7) và chọn nhiều bàn có tổ
   assert.equal(tx.committed, true);
   assert.equal(tx.rolledBack, false);
   assert.equal(created.status, 'PENDING');
-  assert.match(created.reservation_code, /^HB-[A-F0-9]{8}$/);
+  assert.match(created.reservation_code, /^HB-[A-Z2-9]{6}$/);
   assert.equal(notified, true);
 
   // Khung giờ biên sáng 09:30 ngày kế tiếp

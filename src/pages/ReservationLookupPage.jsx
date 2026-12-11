@@ -1,10 +1,9 @@
 // src/pages/ReservationLookupPage.jsx
-// Trang tra cứu đặt bàn bằng mã đặt bàn và cho phép khách tự hủy khi đặt bàn còn PENDING/CONFIRMED
+// Trang tra cứu và hủy đặt bàn bằng mã đặt bàn + số điện thoại (không cần đăng nhập)
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../i18n/languageContext.js';
-import { useAuth } from '../context/useAuth.js';
 import { useReservationLookup } from '../hooks/useReservationLookup.js';
 import { getImage } from '../utils/images.js';
 
@@ -31,64 +30,57 @@ function formatDateTime(iso) {
 
 export default function ReservationLookupPage() {
   const { t } = useLanguage();
-  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  // Chỉ điền sẵn mã từ URL (?code=), tuyệt đối không đọc hay đưa SĐT vào URL
   const initialCode = searchParams.get('code') || '';
 
   const {
     code,
     setCode,
+    phone,
+    setPhone,
     loading,
     cancelling,
     error,
     cancelError,
     cancelSuccess,
-    validationError,
-    reservation,
+    fieldErrors,
+    reservations,
     search,
     cancelBooking,
   } = useReservationLookup(initialCode);
 
-  const [cancelOpen, setCancelOpen] = useState(false);
-  const [cancelPhone, setCancelPhone] = useState('');
+  const [cancellingCode, setCancellingCode] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
-  const lastAutoLoadedCodeRef = useRef('');
-
-  useEffect(() => {
-    const normalizedInitial = initialCode.trim().toUpperCase();
-    if (normalizedInitial && normalizedInitial !== lastAutoLoadedCodeRef.current) {
-      lastAutoLoadedCodeRef.current = normalizedInitial;
-      search(normalizedInitial);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialCode]);
+  const [verifyPhone, setVerifyPhone] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const cleaned = code.trim().toUpperCase();
-    lastAutoLoadedCodeRef.current = cleaned;
-    const found = await search(cleaned);
+    const cleanedCode = code.trim().toUpperCase();
+    const found = await search(cleanedCode, phone.trim());
     if (found) {
-      lastAutoLoadedCodeRef.current = found.reservation_code;
-      setSearchParams({ code: found.reservation_code }, { replace: true });
-      setCancelOpen(false);
+      const foundCode = found.reservationCode || found.reservation_code;
+      if (foundCode) {
+        setSearchParams({ code: foundCode }, { replace: true });
+      }
+      setCancellingCode(null);
+      setVerifyPhone('');
     }
   };
 
-  const handleCancelSubmit = async (e) => {
+  const handleCancelSubmit = async (e, targetCode) => {
     e.preventDefault();
     const res = await cancelBooking({
-      phone: cancelPhone.trim(),
+      reservationCode: targetCode,
+      phone: phone.trim() || verifyPhone.trim(),
       reason: cancelReason.trim(),
     });
     if (res) {
-      setCancelOpen(false);
-      setCancelPhone('');
+      setCancellingCode(null);
       setCancelReason('');
+      setVerifyPhone('');
     }
   };
-
-  const canCustomerCancel = reservation && ['PENDING', 'CONFIRMED'].includes(reservation.status);
 
   return (
     <>
@@ -106,56 +98,104 @@ export default function ReservationLookupPage() {
             <p className="text-muted small mb-3">{t('reservationLookup.subtitle')}</p>
 
             <form onSubmit={handleSubmit} noValidate>
-              <div className="form-group">
-                <label htmlFor="lookup-code-input" className="font-weight-bold small">
-                  {t('reservationLookup.codeLabel')} <span className="text-danger">*</span>
-                </label>
-                <div className="input-group">
+              <div className="form-row">
+                <div className="form-group col-md-5">
+                  <label htmlFor="lookup-code-input" className="font-weight-bold small">
+                    {t('reservationLookup.codeLabel')}
+                  </label>
                   <input
                     id="lookup-code-input"
                     type="text"
                     maxLength={20}
-                    className={`form-control ${validationError ? 'is-invalid' : ''}`}
+                    className={`form-control ${fieldErrors.code ? 'is-invalid' : ''}`}
                     placeholder={t('reservationLookup.codePlaceholder')}
                     value={code}
                     onChange={(e) => setCode(e.target.value.toUpperCase())}
-                    aria-invalid={Boolean(validationError)}
-                    aria-describedby={validationError ? 'lookup-code-err' : undefined}
+                    aria-invalid={Boolean(fieldErrors.code)}
+                    aria-describedby={fieldErrors.code ? 'lookup-code-err' : undefined}
                   />
-                  <div className="input-group-append">
-                    <button type="submit" className="btn btn-danger" disabled={loading}>
-                      {loading ? t('common.loading') : t('reservationLookup.searchBtn')}
-                    </button>
-                  </div>
+                  {fieldErrors.code && (
+                    <div id="lookup-code-err" className="invalid-feedback d-block" role="alert">
+                      {t(fieldErrors.code)}
+                    </div>
+                  )}
                 </div>
-                {validationError && (
-                  <div id="lookup-code-err" className="invalid-feedback d-block" role="alert">
-                    {t(validationError)}
-                  </div>
-                )}
+
+                <div className="form-group col-md-5">
+                  <label htmlFor="lookup-phone-input" className="font-weight-bold small">
+                    {t('reservationLookup.phoneLabel')}
+                  </label>
+                  <input
+                    id="lookup-phone-input"
+                    type="tel"
+                    maxLength={20}
+                    className={`form-control ${fieldErrors.phone ? 'is-invalid' : ''}`}
+                    placeholder={t('booking.phonePlaceholder')}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.phone)}
+                    aria-describedby={fieldErrors.phone ? 'lookup-phone-err' : undefined}
+                  />
+                  {fieldErrors.phone && (
+                    <div id="lookup-phone-err" className="invalid-feedback d-block" role="alert">
+                      {t(fieldErrors.phone)}
+                    </div>
+                  )}
+                </div>
+
+                <div className="form-group col-md-2 d-flex align-items-end">
+                  <button type="submit" className="btn btn-danger btn-block" disabled={loading}>
+                    {loading ? t('common.loading') : t('reservationLookup.searchBtn')}
+                  </button>
+                </div>
               </div>
+              {fieldErrors.form && (
+                <div className="alert alert-warning py-2 small mt-2 mb-0" role="alert">
+                  {t(fieldErrors.form)}
+                </div>
+              )}
             </form>
 
             {error && (
-              <div className="alert alert-danger mb-0 mt-3" role="alert">
+              <div className="alert alert-danger mb-0 mt-2" role="alert">
                 {error}
               </div>
             )}
           </div>
 
-          {reservation && (
-            <div className="card shadow-sm border rounded p-4 bg-white" role="region" aria-label={t('reservationLookup.resultTitle')}>
+          {!loading && reservations.length === 0 && !error && (
+            <div className="text-center text-muted small py-4 bg-white border rounded">
+              {t('reservationLookup.emptyHint')}
+            </div>
+          )}
+
+          {loading && (
+            <div className="text-center py-4 small text-muted bg-white border rounded" role="status">
+              <span className="spinner-border spinner-border-sm text-danger mr-2" aria-hidden="true" />
+              {t('common.loading')}
+            </div>
+          )}
+
+          {reservations.map((item) => {
+            const displayCode = item?.reservationCode || item?.reservation_code;
+            const displayTime = item?.reservedAt || item?.reserved_at;
+            const displayName = item?.fullName || item?.customer_name;
+            const canCustomerCancel = Boolean(item?.canCancel);
+            const isCancelOpen = cancellingCode === displayCode;
+
+            return (
+            <div key={displayCode} className="card shadow-sm border rounded p-4 bg-white mb-3" role="region" aria-label={t('reservationLookup.resultTitle')}>
               <div className="d-flex flex-wrap justify-content-between align-items-center mb-3" style={{ gap: '8px' }}>
                 <div>
                   <div className="small text-muted">{t('booking.success.codeLabel')}</div>
-                  <h4 className="h4 font-weight-bold text-danger mb-0">{reservation.reservation_code}</h4>
+                  <h4 className="h4 font-weight-bold text-danger mb-0">{displayCode}</h4>
                 </div>
-                <span className={`badge px-3 py-2 ${STATUS_BADGE_MAP[reservation.status] || 'badge-secondary'}`}>
-                  {t(`reservations.status.${reservation.status}`)}
+                <span className={`badge px-3 py-2 ${STATUS_BADGE_MAP[item.status] || 'badge-secondary'}`}>
+                  {t(`reservations.status.${item.status}`)}
                 </span>
               </div>
 
-              {cancelSuccess && (
+              {cancelSuccess && item.status === 'CANCELLED' && (
                 <div className="alert alert-success" role="status">
                   {t(cancelSuccess)}
                 </div>
@@ -163,15 +203,15 @@ export default function ReservationLookupPage() {
 
               <dl className="row mb-0">
                 <dt className="col-sm-4 text-muted">{t('reservations.date')}</dt>
-                <dd className="col-sm-8 font-weight-bold">{formatDateTime(reservation.reserved_at)}</dd>
+                <dd className="col-sm-8 font-weight-bold">{formatDateTime(displayTime)}</dd>
 
                 <dt className="col-sm-4 text-muted">{t('reservations.guests')}</dt>
-                <dd className="col-sm-8">{reservation.guests}</dd>
+                <dd className="col-sm-8">{item.guests}</dd>
 
                 <dt className="col-sm-4 text-muted">{t('reservations.table')}</dt>
                 <dd className="col-sm-8">
-                  {reservation.tables?.length > 0
-                    ? reservation.tables
+                  {item.tables?.length > 0
+                    ? item.tables
                         .map((tbl) => {
                           const typeText = tbl.table_type
                             ? t(`booking.tableTypeBadge.${tbl.table_type}`)
@@ -180,32 +220,29 @@ export default function ReservationLookupPage() {
                           return `${tbl.code}${extras ? ` (${extras})` : ''}`;
                         })
                         .join(', ')
-                    : reservation.table_code || t('booking.success.unassignedTable')}
+                    : item.table_code || t('booking.success.unassignedTable')}
                 </dd>
 
                 <dt className="col-sm-4 text-muted">{t('booking.name')}</dt>
-                <dd className="col-sm-8">{reservation.customer_name || '—'}</dd>
+                <dd className="col-sm-8">{displayName || '—'}</dd>
 
-                <dt className="col-sm-4 text-muted">{t('booking.phone')}</dt>
-                <dd className="col-sm-8">{reservation.customer_phone || '—'}</dd>
-
-                {reservation.note && (
+                {item.note && (
                   <>
                     <dt className="col-sm-4 text-muted">{t('reservations.note')}</dt>
-                    <dd className="col-sm-8">{reservation.note}</dd>
+                    <dd className="col-sm-8">{item.note}</dd>
                   </>
                 )}
               </dl>
 
-              {reservation.items?.length > 0 && (
+              {item.items?.length > 0 && (
                 <div className="mt-3 pt-3 border-top">
                   <h5 className="h6 font-weight-bold mb-2">{t('booking.menuSelectedTitle')}</h5>
                   <ul className="list-unstyled mb-2 small">
-                    {reservation.items.map((item) => (
-                      <li key={item.menu_item_id} className="d-flex justify-content-between py-1">
-                        <span>{item.name} × {item.quantity}</span>
+                    {item.items.map((menuItem) => (
+                      <li key={menuItem.menu_item_id} className="d-flex justify-content-between py-1">
+                        <span>{menuItem.name} × {menuItem.quantity}</span>
                         <span className="font-weight-bold">
-                          {Number(item.line_total ?? item.unit_price * item.quantity).toLocaleString('vi-VN')} ₫
+                          {Number(menuItem.line_total ?? menuItem.unit_price * menuItem.quantity).toLocaleString('vi-VN')} ₫
                         </span>
                       </li>
                     ))}
@@ -213,7 +250,7 @@ export default function ReservationLookupPage() {
                   <div className="d-flex justify-content-between small font-weight-bold border-top pt-2">
                     <span>{t('booking.menuTotalLabel')}</span>
                     <span className="text-danger">
-                      {Number(reservation.pre_order_total || 0).toLocaleString('vi-VN')} ₫
+                      {Number(item.pre_order_total || 0).toLocaleString('vi-VN')} ₫
                     </span>
                   </div>
                 </div>
@@ -224,47 +261,50 @@ export default function ReservationLookupPage() {
                   {t('reservationLookup.backToBooking')}
                 </Link>
 
-                {canCustomerCancel && !cancelOpen && (
+                {canCustomerCancel && !isCancelOpen && (
                   <button
                     type="button"
                     className="btn btn-outline-danger btn-sm"
-                    onClick={() => setCancelOpen(true)}
+                    onClick={() => {
+                      setCancellingCode(displayCode);
+                      setVerifyPhone('');
+                    }}
                   >
                     {t('reservationLookup.cancelBtn')}
                   </button>
                 )}
               </div>
 
-              {canCustomerCancel && cancelOpen && (
-                <form onSubmit={handleCancelSubmit} className="mt-3 p-3 bg-light border rounded" noValidate>
+              {canCustomerCancel && isCancelOpen && (
+                <form onSubmit={(e) => handleCancelSubmit(e, displayCode)} className="mt-3 p-3 bg-light border rounded" noValidate>
                   <h5 className="h6 font-weight-bold mb-2">{t('reservationLookup.cancelConfirmTitle')}</h5>
                   {cancelError && (
                     <div className="alert alert-danger py-2 small" role="alert">
                       {cancelError}
                     </div>
                   )}
-                  {!user && (
-                    <div className="form-group">
-                      <label htmlFor="cancel-phone-input" className="small font-weight-bold">
+                  {!phone.trim() && (
+                    <div className="form-group mb-2">
+                      <label htmlFor={`cancel-verify-phone-${displayCode}`} className="small font-weight-bold">
                         {t('reservationLookup.verifyPhoneLabel')} <span className="text-danger">*</span>
                       </label>
                       <input
-                        id="cancel-phone-input"
+                        id={`cancel-verify-phone-${displayCode}`}
                         type="tel"
+                        maxLength={20}
                         className="form-control form-control-sm"
                         placeholder={t('booking.phonePlaceholder')}
-                        value={cancelPhone}
-                        onChange={(e) => setCancelPhone(e.target.value)}
-                        required
+                        value={verifyPhone}
+                        onChange={(e) => setVerifyPhone(e.target.value)}
                       />
                     </div>
                   )}
                   <div className="form-group mb-2">
-                    <label htmlFor="cancel-reason-input" className="small font-weight-bold">
+                    <label htmlFor={`cancel-reason-input-${displayCode}`} className="small font-weight-bold">
                       {t('reservationLookup.cancelReasonLabel')}
                     </label>
                     <input
-                      id="cancel-reason-input"
+                      id={`cancel-reason-input-${displayCode}`}
                       type="text"
                       maxLength={300}
                       className="form-control form-control-sm"
@@ -280,16 +320,17 @@ export default function ReservationLookupPage() {
                     <button
                       type="button"
                       className="btn btn-outline-secondary btn-sm"
-                      onClick={() => setCancelOpen(false)}
+                      onClick={() => setCancellingCode(null)}
                       disabled={cancelling}
                     >
-                      {t('common.close')}
+                      {t('reservationLookup.cancelNoBtn')}
                     </button>
                   </div>
                 </form>
               )}
             </div>
-          )}
+            );
+          })}
         </div>
       </section>
     </>

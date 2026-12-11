@@ -144,7 +144,7 @@ export function validateBookingValues(values, { tables = [], requireTableSelecti
     const selectedCapacity = tables
       .filter((t) => selectedIds.includes(t.id))
       .reduce((sum, t) => sum + Number(t.capacity || 0), 0);
-    if (selectedCapacity < guestsNum) {
+    if (guestsNum > selectedCapacity) {
       errors.tableIds = 'validation.capacityInsufficient';
     }
   }
@@ -377,7 +377,7 @@ export function useReservationBooking({ initialUser = null, enableLayout = true,
     [selectedTables]
   );
 
-  const submit = useCallback(async ({ requireTableSelection = enableLayout } = {}) => {
+  const submit = useCallback(async ({ requireTableSelection = enableLayout, onValidationError } = {}) => {
     if (submitting) return null;
 
     const errors = validateBookingValues(
@@ -401,16 +401,19 @@ export function useReservationBooking({ initialUser = null, enableLayout = true,
     setSubmitError('');
 
     if (Object.keys(errors).length > 0) {
+      if (typeof onValidationError === 'function') {
+        onValidationError(errors);
+      }
       return null;
     }
 
     setSubmitting(true);
     try {
       const payload = {
-        date: dateStr,
-        time,
+        reservedDate: dateStr,
+        reservedTime: time,
         guests: Number(guests),
-        full_name: fullName.trim(),
+        fullName: fullName.trim(),
         phone: phone.trim(),
         ...(email.trim() ? { email: email.trim() } : {}),
         ...(selectedTableIds.length > 0 ? { table_ids: selectedTableIds } : {}),
@@ -425,12 +428,21 @@ export function useReservationBooking({ initialUser = null, enableLayout = true,
       setCreatedReservation(created);
       return created;
     } catch (err) {
-      const msg =
+      const errCode = err?.response?.data?.error?.code || err?.code;
+      const status = err?.response?.status;
+      let msg =
         err?.response?.data?.error?.message ||
         err?.message ||
-        'Không thể gửi yêu cầu đặt bàn. Vui lòng thử lại.';
+        'Có lỗi xảy ra, vui lòng thử lại.';
+      if (errCode === 'TOO_SOON') {
+        msg = 'Vui lòng đặt trước ít nhất 2 giờ.';
+      } else if (errCode === 'OUTSIDE_OPERATING_HOURS' || errCode === 'OUT_OF_HOURS') {
+        msg = 'Giờ đặt nằm ngoài giờ mở cửa.';
+      } else if (status === 429 || errCode === 'TOO_MANY_REQUESTS' || errCode === 'RATE_LIMITED') {
+        msg = 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.';
+      }
       setSubmitError(msg);
-      if (err?.response?.status === 409 && enableLayout) {
+      if (status === 409 && enableLayout) {
         loadAvailabilityAndLayout();
       }
       return null;

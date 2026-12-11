@@ -1,93 +1,164 @@
 // src/hooks/useReservationLookup.js
-// Custom hook tra cứu và tự hủy đặt bàn bằng mã đặt bàn
+// Custom hook tra cứu và tự hủy đặt bàn bằng mã đặt bàn + số điện thoại (POST /reservations/lookup & /cancel)
 
 import { useCallback, useState } from 'react';
 import {
-  cancelReservationByCode,
-  lookupReservationByCode,
+  cancelReservation,
+  lookupReservation,
 } from '../services/reservationPublicService.js';
+
+const CODE_RE = /^HB-([A-Z2-9]{6}|[A-F0-9]{8})$/;
+
+function isValidVnPhone(raw) {
+  const compact = String(raw || '').trim().replace(/[\s.-]/g, '');
+  let normalized = compact;
+  if (normalized.startsWith('+84')) normalized = `0${normalized.slice(3)}`;
+  else if (normalized.startsWith('84') && normalized.length === 11) normalized = `0${normalized.slice(2)}`;
+  return /^0\d{9}$/.test(normalized);
+}
 
 export function useReservationLookup(initialCode = '') {
   const [code, setCode] = useState(initialCode);
+  const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [cancelSuccess, setCancelSuccess] = useState('');
-  const [validationError, setValidationError] = useState('');
-  const [reservation, setReservation] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [reservations, setReservations] = useState([]);
 
-  const search = useCallback(async (rawCode) => {
-    const target = String(rawCode ?? code).trim().toUpperCase();
-    setValidationError('');
+  const search = useCallback(async (rawCode, rawPhone) => {
+    const targetCode = String(rawCode ?? code).trim().toUpperCase();
+    const targetPhone = String(rawPhone ?? phone).trim();
+    setFieldErrors({});
     setError('');
     setCancelError('');
     setCancelSuccess('');
 
-    if (!target) {
-      setValidationError('reservationLookup.codeRequired');
-      setReservation(null);
-      return null;
+    const errs = {};
+    if (!targetCode && !targetPhone) {
+      errs.form = 'reservationLookup.eitherRequired';
+    } else {
+      if (targetCode && !CODE_RE.test(targetCode)) {
+        errs.code = 'reservationLookup.codeInvalid';
+      }
+      if (targetPhone && !isValidVnPhone(targetPhone)) {
+        errs.phone = 'reservationLookup.phoneInvalid';
+      }
     }
-    if (!/^[A-Z0-9-]{4,20}$/.test(target)) {
-      setValidationError('reservationLookup.codeInvalid');
-      setReservation(null);
+
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      setReservations([]);
       return null;
     }
 
     setLoading(true);
     try {
-      const data = await lookupReservationByCode(target);
-      setReservation(data);
+      const data = await lookupReservation({ code: targetCode, phone: targetPhone });
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.items)
+          ? data.items
+          : data
+            ? [data]
+            : [];
+      setReservations(list);
       return data;
     } catch (err) {
-      setReservation(null);
-      const msg =
-        err?.response?.data?.error?.message ||
-        err?.message ||
-        'Không tìm thấy lượt đặt bàn';
-      setError(msg);
+      setReservations([]);
+      const status = err?.response?.status;
+      if (status === 429) {
+        setError('Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.');
+      } else {
+        const msg =
+          err?.response?.data?.error?.message ||
+          err?.message ||
+          'Không tìm thấy đơn đặt bàn với thông tin này.';
+        setError(msg);
+      }
       return null;
     } finally {
       setLoading(false);
     }
-  }, [code]);
+  }, [code, phone]);
 
-  const cancelBooking = useCallback(async ({ phone, reason } = {}) => {
-    if (!reservation?.reservation_code || cancelling) return null;
+  const cancelBooking = useCallback(async ({ reservationCode, phone: overridePhone, reason } = {}) => {
+    const targetCode =
+      reservationCode ||
+      reservations[0]?.reservationCode ||
+      reservations[0]?.reservation_code;
+    const targetPhone = String(overridePhone ?? phone).trim();
+    if (!targetCode || cancelling) return null;
+
+    if (!targetPhone || !isValidVnPhone(targetPhone)) {
+      setCancelError('Vui lòng nhập số điện thoại hợp lệ đã dùng khi đặt bàn.');
+      return null;
+    }
+
     setCancelling(true);
     setCancelError('');
     setCancelSuccess('');
     try {
-      const updated = await cancelReservationByCode(reservation.reservation_code, { phone, reason });
-      setReservation(updated);
+      const updated = await cancelReservation({
+        code: targetCode,
+        phone: targetPhone,
+        reason,
+      });
+      setReservations((prev) =>
+        prev.map((item) => {
+          const itemCode = item.reservationCode || item.reservation_code;
+          if (itemCode !== targetCode) return item;
+          return {
+            ...item,
+            status: updated?.status || 'CANCELLED',
+            canCancel: false,
+          };
+        })
+      );
       setCancelSuccess('reservationLookup.cancelSuccess');
       return updated;
     } catch (err) {
-      const msg =
-        err?.response?.data?.error?.message ||
-        err?.message ||
-        'Không thể hủy lượt đặt bàn';
-      setCancelError(msg);
+      const status = err?.response?.status;
+      if (status === 429) {
+        setCancelError('Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.');
+      } else {
+        const msg =
+          err?.response?.data?.error?.message ||
+          err?.message ||
+          'Đơn này không thể hủy online. Vui lòng gọi nhà hàng.';
+        setCancelError(msg);
+      }
       return null;
     } finally {
       setCancelling(false);
     }
-  }, [reservation, cancelling]);
+  }, [reservations, phone, cancelling]);
 
   return {
     code,
     setCode: (val) => {
       setCode(val);
-      if (validationError) setValidationError('');
+      if (fieldErrors.code || fieldErrors.form) {
+        setFieldErrors((prev) => ({ ...prev, code: undefined, form: undefined }));
+      }
+    },
+    phone,
+    setPhone: (val) => {
+      setPhone(val);
+      if (fieldErrors.phone || fieldErrors.form) {
+        setFieldErrors((prev) => ({ ...prev, phone: undefined, form: undefined }));
+      }
     },
     loading,
     cancelling,
     error,
     cancelError,
     cancelSuccess,
-    validationError,
-    reservation,
+    fieldErrors,
+    reservation: reservations[0] || null,
+    reservations,
     search,
     cancelBooking,
   };

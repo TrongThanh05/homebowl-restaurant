@@ -41,6 +41,15 @@ export function readJsonBody(req, maxBytes) {
   if (req._parsedJsonBody !== undefined) {
     return Promise.resolve(req._parsedJsonBody);
   }
+  const contentType = req.headers?.['content-type'];
+  if (contentType !== undefined && contentType !== '') {
+    const mime = String(contentType).split(';')[0].trim().toLowerCase();
+    if (mime && mime !== 'application/json' && !mime.endsWith('+json')) {
+      return Promise.reject(
+        new HttpError(415, 'Content-Type phải là application/json', 'UNSUPPORTED_MEDIA_TYPE')
+      );
+    }
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let totalSize = 0;

@@ -1,13 +1,13 @@
 // src/services/reservations.service.js
 // Nghiệp vụ đặt bàn trực tuyến, kiểm tra bàn trống, chống trùng trong transaction & phân quyền chuyển trạng thái
 
-import crypto from 'node:crypto';
 import * as defaultReservationsRepo from '../repositories/reservations.repository.js';
 import { syncTableStatusTx as defaultSyncTableStatusTx } from '../repositories/tables.repository.js';
 import { getPool as defaultGetPool, sql } from '../config/database.js';
 import { createNotificationService } from './notification.service.js';
 import { badRequest, forbidden, notFound, conflict } from '../utils/errors.js';
 import { toVietnamWallClock } from '../utils/timezone.js';
+import { generateReservationCode } from '../utils/reservationCode.js';
 import {
   VALID_STATUSES,
   RESERVATION_TRANSITIONS,
@@ -20,6 +20,8 @@ import {
   validateLayoutQuery,
   validateReservationCode,
   validateCustomerCancelPayload,
+  validateLookupPayload,
+  validatePostCancelPayload,
   validateAdminListQuery,
   validateStatusPatchPayload,
   validateTableIds,
@@ -29,6 +31,7 @@ import {
 } from '../validators/reservations.validator.js';
 import {
   toPublicReservationDto,
+  toLookupReservationDto,
   toAdminReservationDto,
   toAvailabilityResponseDto,
 } from '../dtos/reservations.dto.js';
@@ -84,9 +87,15 @@ export function createReservationsService({
     return settings;
   }
 
+  function isUniqueCodeViolation(err) {
+    const num = Number(err?.number ?? err?.originalError?.info?.number ?? 0);
+    if (num === 2601 || num === 2627) return true;
+    return /UX_reservations_code|duplicate key|unique.*constraint/i.test(String(err?.message || ''));
+  }
+
   async function generateUniqueReservationCode(tx) {
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const code = `HB-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      const code = generateReservationCode();
       if (typeof repo.reservationCodeExistsTx !== 'function') {
         return code;
       }
@@ -124,10 +133,10 @@ export function createReservationsService({
     }
 
     const totalCapacity = tables.reduce((sum, t) => sum + Number(t.capacity || 0), 0);
-    if (totalCapacity < Number(guests)) {
+    if (Number(guests) > totalCapacity) {
       const codes = tables.map((t) => t.code).join(', ');
       throw conflict(
-        `Tổng sức chứa (${totalCapacity} chỗ) của bàn ${codes} nhỏ hơn số khách (${guests})`,
+        `Số khách (${guests}) vượt quá tổng sức chứa (${totalCapacity} chỗ) của bàn ${codes}`,
         'TABLE_CAPACITY_EXCEEDED'
       );
     }
@@ -267,29 +276,38 @@ export function createReservationsService({
         user?.id ?? null
       );
 
-      const reservationCode = await generateUniqueReservationCode(tx);
-
-      created = await repo.createReservation(
-        customer.id,
-        payload.slot.date,
-        payload.guests,
-        payload.note,
-        {
-          reservationCode,
-          guestName: payload.fullName,
-          guestPhone: payload.phone,
-          guestEmail: payload.email,
-          tableIds: payload.tableIds,
-          tableId: payload.tableIds[0] ?? null,
-          tableType: payload.tableType,
-          occasion: payload.occasion,
-          seatingPreference: payload.seatingPreference,
-          promoCode: payload.promoCode,
-          items: resolvedItems,
-          status: 'PENDING',
-        },
-        tx
-      );
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const reservationCode = await generateUniqueReservationCode(tx);
+        try {
+          created = await repo.createReservation(
+            customer.id,
+            payload.slot.date,
+            payload.guests,
+            payload.note,
+            {
+              reservationCode,
+              guestName: payload.fullName,
+              guestPhone: payload.phone,
+              guestEmail: payload.email,
+              tableIds: payload.tableIds,
+              tableId: payload.tableIds[0] ?? null,
+              tableType: payload.tableType,
+              occasion: payload.occasion,
+              seatingPreference: payload.seatingPreference,
+              promoCode: payload.promoCode,
+              items: resolvedItems,
+              status: 'PENDING',
+            },
+            tx
+          );
+          break;
+        } catch (insertErr) {
+          if (isUniqueCodeViolation(insertErr) && attempt < 4) {
+            continue;
+          }
+          throw insertErr;
+        }
+      }
 
       await tx.commit();
     } catch (err) {
@@ -459,6 +477,104 @@ export function createReservationsService({
     return toPublicReservationDto(updated, { maskContact: true });
   }
 
+  async function lookupByCodeAndPhone(body = {}) {
+    const { code, phone } = validateLookupPayload(body);
+
+    if (code && phone) {
+      const found = await repo.findByCodeAndPhone(code, phone);
+      if (!found) {
+        throw notFound('Không tìm thấy đơn đặt bàn với thông tin này.');
+      }
+      return toLookupReservationDto(found);
+    }
+
+    if (code) {
+      const found = repo.findByReservationCodeForLookup
+        ? await repo.findByReservationCodeForLookup(code)
+        : await repo.findReservationByCode(code);
+      if (!found) {
+        throw notFound('Không tìm thấy đơn đặt bàn với thông tin này.');
+      }
+      return toLookupReservationDto(found);
+    }
+
+    const rows = repo.findByPhoneForLookup
+      ? await repo.findByPhoneForLookup(phone)
+      : [];
+    if (!rows || rows.length === 0) {
+      throw notFound('Không tìm thấy đơn đặt bàn với thông tin này.');
+    }
+    if (rows.length === 1) {
+      return toLookupReservationDto(rows[0]);
+    }
+    return {
+      items: rows.map(toLookupReservationDto),
+      total: rows.length,
+    };
+  }
+
+  async function cancelByCodeAndPhone(body = {}) {
+    const { code, phone, reason } = validatePostCancelPayload(body);
+
+    const tx = await createTransaction();
+    await tx.begin();
+    let updated;
+    try {
+      const current = await repo.findByCodeAndPhone(code, phone, tx);
+      if (!current) {
+        throw notFound('Không tìm thấy đơn đặt bàn với mã và số điện thoại này.');
+      }
+
+      if (!current.can_cancel) {
+        throw conflict(
+          'Đơn này không thể hủy online. Vui lòng gọi nhà hàng.',
+          'CANNOT_CANCEL'
+        );
+      }
+
+      const cancelNote = reason
+        ? (current.note ? `${current.note} [Khách tự hủy: ${reason}]` : `[Khách tự hủy: ${reason}]`).slice(0, 500)
+        : current.note;
+
+      updated = await repo.updateReservation(
+        current.id,
+        {
+          status: 'CANCELLED',
+          ...(reason ? { note: cancelNote } : {}),
+        },
+        tx
+      );
+
+      const affectedTableIds = extractCurrentTableIds(current);
+      for (const tid of affectedTableIds) {
+        await syncTableStatusTx(tid, tx);
+      }
+
+      await tx.commit();
+    } catch (err) {
+      try { await tx.rollback(); } catch { /* ignore */ }
+      throw err;
+    }
+
+    try {
+      await notificationService.sendReservationStatusChanged({
+        reservationCode: updated.reservation_code,
+        status: updated.status,
+        customerName: updated.guest_name ?? updated.customer_name,
+        email: updated.guest_email ?? updated.customer_email,
+        reservedAt: updated.reserved_at,
+      });
+    } catch {
+      /* ignore notification stub error */
+    }
+
+    return {
+      reservationCode: updated.reservation_code,
+      reservation_code: updated.reservation_code,
+      status: updated.status,
+    };
+  }
+
   async function listReservations(query = {}) {
     const { page, pageSize, status, dateVn, fromVn, toVn, search } = validateAdminListQuery(query);
     const [rows, total] = await Promise.all([
@@ -592,6 +708,8 @@ export function createReservationsService({
     createAdmin,
     lookupByCode,
     cancelByCode,
+    lookupByCodeAndPhone,
+    cancelByCodeAndPhone,
     listReservations,
     getReservationById,
     updateReservation,
@@ -607,6 +725,8 @@ export const createPublic = defaultService.createPublic;
 export const createAdmin = defaultService.createAdmin;
 export const lookupByCode = defaultService.lookupByCode;
 export const cancelByCode = defaultService.cancelByCode;
+export const lookupByCodeAndPhone = defaultService.lookupByCodeAndPhone;
+export const cancelByCodeAndPhone = defaultService.cancelByCodeAndPhone;
 export const listReservations = defaultService.listReservations;
 export const getReservationById = defaultService.getReservationById;
 export const updateReservation = defaultService.updateReservation;

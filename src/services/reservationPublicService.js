@@ -24,6 +24,26 @@ export async function createPublicReservation(payload) {
   return res.data?.data;
 }
 
+export async function lookupReservation({ code, phone } = {}) {
+  const normalizedCode = String(code || '').trim().toUpperCase();
+  const normalizedPhone = String(phone || '').trim();
+  const payload = {};
+  if (normalizedCode) payload.code = normalizedCode;
+  if (normalizedPhone) payload.phone = normalizedPhone;
+  const res = await apiClient.post('/reservations/lookup', payload);
+  return res.data?.data;
+}
+
+export async function cancelReservation({ code, phone, reason } = {}) {
+  const normalizedCode = String(code || '').trim().toUpperCase();
+  const res = await apiClient.post('/reservations/cancel', {
+    code: normalizedCode,
+    phone: String(phone || '').trim(),
+    ...(reason ? { reason } : {}),
+  });
+  return res.data?.data;
+}
+
 export async function lookupReservationByCode(code) {
   const normalized = encodeURIComponent(String(code || '').trim().toUpperCase());
   const res = await apiClient.get(`/reservations/${normalized}`);

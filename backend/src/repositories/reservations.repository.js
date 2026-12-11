@@ -555,6 +555,80 @@ export async function findReservationByCode(code, transaction = null) {
   return enriched[0];
 }
 
+export async function findByCodeAndPhone(code, phone, transaction = null) {
+  const req = transaction ? transaction.request() : (await getPool()).request();
+  const lockHint = transaction ? 'WITH (UPDLOCK, HOLDLOCK)' : '';
+  const result = await req
+    .input('code', sql.VarChar(20), code)
+    .input('phone', sql.VarChar(20), phone)
+    .query(`
+      SELECT r.*, c.full_name AS customer_name, c.phone AS customer_phone,
+             c.email AS customer_email, c.user_id AS customer_user_id,
+             dt.code AS table_code, dt.area AS table_area,
+             dt.capacity AS table_capacity, dt.table_type AS table_type_ref, dt.status AS table_status,
+             CASE WHEN r.status IN ('PENDING', 'CONFIRMED')
+                       AND r.reserved_at > DATEADD(HOUR, 2, DATEADD(HOUR, 7, SYSUTCDATETIME()))
+                       AND NOT EXISTS (SELECT 1 FROM dbo.orders o WHERE o.reservation_id = r.id)
+                  THEN 1 ELSE 0 END AS can_cancel
+      FROM reservations r ${lockHint}
+      JOIN customers c ON c.id = r.customer_id
+      LEFT JOIN dining_tables dt ON dt.id = r.table_id
+      WHERE r.reservation_code = @code
+        AND (r.guest_phone = @phone OR c.phone = @phone)
+    `);
+  if (!result.recordset[0]) return null;
+  const enriched = await enrichReservations(result.recordset, transaction);
+  return enriched[0];
+}
+
+export async function findByReservationCodeForLookup(code, transaction = null) {
+  const req = transaction ? transaction.request() : (await getPool()).request();
+  const result = await req
+    .input('code', sql.VarChar(20), code)
+    .query(`
+      SELECT r.*, c.full_name AS customer_name, c.phone AS customer_phone,
+             c.email AS customer_email, c.user_id AS customer_user_id,
+             dt.code AS table_code, dt.area AS table_area,
+             dt.capacity AS table_capacity, dt.table_type AS table_type_ref, dt.status AS table_status,
+             CASE WHEN r.status IN ('PENDING', 'CONFIRMED')
+                       AND r.reserved_at > DATEADD(HOUR, 2, DATEADD(HOUR, 7, SYSUTCDATETIME()))
+                       AND NOT EXISTS (SELECT 1 FROM dbo.orders o WHERE o.reservation_id = r.id)
+                  THEN 1 ELSE 0 END AS can_cancel
+      FROM reservations r
+      JOIN customers c ON c.id = r.customer_id
+      LEFT JOIN dining_tables dt ON dt.id = r.table_id
+      WHERE r.reservation_code = @code
+    `);
+  if (!result.recordset[0]) return null;
+  const enriched = await enrichReservations(result.recordset, transaction);
+  return enriched[0];
+}
+
+export async function findByPhoneForLookup(phone, transaction = null) {
+  const req = transaction ? transaction.request() : (await getPool()).request();
+  const result = await req
+    .input('phone', sql.VarChar(20), phone)
+    .query(`
+      SELECT TOP 10 r.*, c.full_name AS customer_name, c.phone AS customer_phone,
+             c.email AS customer_email, c.user_id AS customer_user_id,
+             dt.code AS table_code, dt.area AS table_area,
+             dt.capacity AS table_capacity, dt.table_type AS table_type_ref, dt.status AS table_status,
+             CASE WHEN r.status IN ('PENDING', 'CONFIRMED')
+                       AND r.reserved_at > DATEADD(HOUR, 2, DATEADD(HOUR, 7, SYSUTCDATETIME()))
+                       AND NOT EXISTS (SELECT 1 FROM dbo.orders o WHERE o.reservation_id = r.id)
+                  THEN 1 ELSE 0 END AS can_cancel
+      FROM reservations r
+      JOIN customers c ON c.id = r.customer_id
+      LEFT JOIN dining_tables dt ON dt.id = r.table_id
+      WHERE (r.guest_phone = @phone OR c.phone = @phone)
+      ORDER BY CASE WHEN r.status IN ('PENDING', 'CONFIRMED') THEN 0 ELSE 1 END ASC,
+               r.reserved_at DESC,
+               r.id DESC
+    `);
+  if (!result.recordset || result.recordset.length === 0) return [];
+  return enrichReservations(result.recordset, transaction);
+}
+
 export async function findTableByIdTx(tableId, transaction) {
   const result = await transaction.request()
     .input('tableId', sql.Int, tableId)

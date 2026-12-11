@@ -1,6 +1,8 @@
 // src/utils/router.js
 // Minimal router implementation without Express
 
+import { HttpError } from './errors.js';
+
 function pathToRegex(path) {
   const paramNames = [];
   const regexStr = path
@@ -54,10 +56,14 @@ function createRouter() {
       }
     }
 
+    let pathMatchedDifferentMethod = false;
     for (const route of routes) {
-      if (route.method !== method) continue;
       const match = urlPath.match(route.regex);
       if (!match) continue;
+      if (route.method !== method) {
+        pathMatchedDifferentMethod = true;
+        continue;
+      }
 
       req.params = {};
       route.paramNames.forEach((name, i) => {
@@ -74,6 +80,9 @@ function createRouter() {
       };
       await next();
       return true; // matched
+    }
+    if (pathMatchedDifferentMethod) {
+      throw new HttpError(405, `Phương thức ${method} không được hỗ trợ cho đường dẫn này`, 'METHOD_NOT_ALLOWED');
     }
     return false; // not matched
   }
